@@ -29,6 +29,7 @@ TEST_ENV = {
     "RINGCENTRAL_WEBHOOK_SECRET": "",
     "REPORTS_SECRET": "",
     "ACCESS_REQUEST_AUTOCLOSE": "",
+    "RINGCENTRAL_REQUEST_AUTOCLOSE": "",
     "ENABLE_DEBUG_ROUTES": "",
     "LOG_LEVEL": "WARNING",
 }
@@ -120,6 +121,9 @@ class FakeHTTP:
         self.prod_tickets = {}
         # Production ticket feeds by ID (GET /api/{app}/tickets/{id}/feed); default empty.
         self.prod_feeds = {}
+        # Sandbox tickets by ID; a ticket not listed answers with SAMPLE_TICKET.
+        self.sandbox_tickets = {}
+        self.sandbox_feeds = {}
         self.prod_statuses = [
             {"ID": 98854, "Name": "New", "StatusClass": 1},
             {"ID": 98855, "Name": "Open", "StatusClass": 2},
@@ -172,7 +176,14 @@ class FakeHTTP:
             return FakeResponse(401, {})
 
         if url.startswith(f"{TDX_BASE}/api/tickets/"):
-            return FakeResponse(json_data=copy.deepcopy(SAMPLE_TICKET))
+            found = self.sandbox_tickets.get(int(url.rsplit("/", 1)[1]), SAMPLE_TICKET)
+            return FakeResponse(json_data=copy.deepcopy(found))
+
+        if url.startswith(f"{TDX_BASE}/api/") and url.endswith("/tickets/statuses"):
+            return FakeResponse(json_data=copy.deepcopy(self.prod_statuses))
+
+        if url.startswith(f"{TDX_BASE}/api/") and url.endswith("/feed"):
+            return FakeResponse(json_data=copy.deepcopy(self.sandbox_feeds.get(int(url.split("/")[-2]), [])))
 
         if url.startswith(f"{TDX_PROD_BASE}/api/") and url.endswith("/tickets/statuses"):
             return FakeResponse(json_data=copy.deepcopy(self.prod_statuses))

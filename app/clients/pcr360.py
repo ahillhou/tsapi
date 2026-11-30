@@ -257,6 +257,30 @@ def prod_completed_access_requests(since: str) -> list[dict]:
     return _sql_all(s.pcr_prod_host, s.pcr_prod_api_key, sql)
 
 
+# RingCentral form SRs that staff have converted to a Service Order. PCR360
+# converts in place: the same SERVICE_DESK row becomes sd-service-order and
+# SR-000100 becomes SO000100 (test, 2026-11-30); the description, which holds
+# "(TDX <ticket id>)", stays. Voided SOs are left out.
+CONVERTED_RINGCENTRAL_REQUESTS_SQL = (
+    "SELECT SD.SD_NUMBER, SD.DESCRIPTION, SD.MODIFIED_DATE FROM SERVICE_DESK SD "
+    "JOIN LISTS L ON L.RECID = SD.SD_STATUS_LISTS_RECID "
+    "WHERE SD.SD_TYPE = 'sd-service-order' AND SD.DESCRIPTION LIKE 'RingCentral New Request%(TDX %)' "
+    "AND L.CODE <> 'VOID' AND SD.CREATED_DATE >= '{since}' ORDER BY SD.RECID"
+)
+
+
+def test_converted_ringcentral_requests(since: str) -> list[dict]:
+    """
+    RingCentral form requests in PCR360 **test**, created since `since`, that
+    are now Service Orders (not voided): [{"SD_NUMBER", "DESCRIPTION",
+    "MODIFIED_DATE"}, ...]. Read-only (sql.json).
+    """
+
+    s = get_settings()
+    sql = CONVERTED_RINGCENTRAL_REQUESTS_SQL.format(since=since)
+    return _sql_all(s.pcr_test_host, s.pcr_test_api_key, sql)
+
+
 def sdc_workflow_steps(sdc: int) -> list[dict]:
     """
     The workflow steps defined on an SDC in PCR360 **test**, in order:

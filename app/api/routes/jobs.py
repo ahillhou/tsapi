@@ -7,7 +7,7 @@ from fastapi.concurrency import run_in_threadpool
 
 from app.clients.pcr360 import PCR360Error
 from app.core.security import require_reports_secret
-from app.services import access_request_close
+from app.services import access_request_close, ringcentral_request_close
 
 logger = logging.getLogger(__name__)
 
@@ -52,4 +52,36 @@ async def close_access_requests(
         return await run_in_threadpool(access_request_close.close_completed, days, dry_run, only)
     except PCR360Error as exc:
         logger.error("Access request close-out failed: %s", exc)
+        raise HTTPException(status_code=502, detail=str(exc)) from None
+
+
+@router.post(
+    "/ringcentral-requests/close",
+    summary="Resolve TDX tickets of RingCentral requests converted to Service Orders",
+    responses={
+        401: {"description": "Missing or wrong secret (use Authorize)"},
+        502: {"description": "PCR360 query failed"},
+    },
+)
+async def close_ringcentral_requests(
+    dry_run: bool = Query(True, description="Only report what would change. Set false to resolve the tickets."),
+    days: int = Query(
+        ringcentral_request_close.DEFAULT_DAYS,
+        ge=1,
+        le=365,
+        description="Requests created in the last this many days.",
+    ),
+    only: str | None = Query(None, description="Just this Service Order, e.g. SO000100."),
+):
+    """
+    Finds RingCentral form requests in PCR360 **test** that staff have
+    converted to a Service Order, and sets each one's **sandbox** TDX ticket
+    to Resolved with a private comment ("Converted to Service Order SO...").
+    Closed or reopened tickets are left alone. PCR360 is only read.
+    """
+
+    try:
+        return await run_in_threadpool(ringcentral_request_close.close_converted, days, dry_run, only)
+    except PCR360Error as exc:
+        logger.error("RingCentral request close-out failed: %s", exc)
         raise HTTPException(status_code=502, detail=str(exc)) from None

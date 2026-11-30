@@ -137,6 +137,37 @@ def comment_on_ticket(ticket_id: int, comment: str, app_id: int | None = None) -
     ).json()
 
 
+def get_ticket_feed(app_id: int, ticket_id: int) -> list[dict]:
+    """A **sandbox** ticket's feed (comments and status changes), newest first."""
+
+    return _request("get", f"{_sandbox()}/api/{app_id}/tickets/{ticket_id}/feed").json()
+
+
+def get_ticket_statuses(app_id: int) -> list[dict]:
+    """A **sandbox** ticketing app's statuses ({"ID", "Name", "StatusClass", ...})."""
+
+    return _request("get", f"{_sandbox()}/api/{app_id}/tickets/statuses").json()
+
+
+def update_ticket_status(app_id: int, ticket_id: int, status_id: int, comment: str) -> dict:
+    """
+    Change a **sandbox** ticket's status with a private comment and no email
+    notifications (POST /api/{appId}/tickets/{id}/feed).
+    """
+
+    return _request(
+        "post",
+        f"{_sandbox()}/api/{app_id}/tickets/{ticket_id}/feed",
+        json={
+            "NewStatusID": status_id,
+            "Comments": comment,
+            "IsPrivate": True,
+            "IsRichHtml": False,
+            "Notify": [],
+        },
+    ).json()
+
+
 def download_attachment(content_uri: str) -> bytes:
     """Download an attachment's bytes from its ContentUri (sandbox TDX)."""
 

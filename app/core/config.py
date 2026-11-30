@@ -60,6 +60,7 @@ class Settings:
     # Resolve TDX tickets of finished PCR access requests on a timer
     # (app/services/access_request_close.py): "off", "dry_run" or "on".
     access_request_autoclose: str
+    ringcentral_request_autoclose: str
 
     # Manual testing routes in app/api/routes/debug.py
     enable_debug_routes: bool
@@ -112,5 +113,6 @@ def get_settings() -> Settings:
         ringcentral_webhook_secret=os.getenv("RINGCENTRAL_WEBHOOK_SECRET") or None,
         reports_secret=os.getenv("REPORTS_SECRET") or None,
         access_request_autoclose=_env_choice("ACCESS_REQUEST_AUTOCLOSE", ("off", "dry_run", "on")),
+        ringcentral_request_autoclose=_env_choice("RINGCENTRAL_REQUEST_AUTOCLOSE", ("off", "dry_run", "on")),
         enable_debug_routes=_env_bool("ENABLE_DEBUG_ROUTES"),
     )

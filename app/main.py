@@ -14,23 +14,27 @@ from fastapi import FastAPI
 from app.api.routes import debug, health, jobs, reports, ringcentral, tdx
 from app.core.config import get_settings
 from app.core.logging import configure_logging
-from app.services import access_request_close
+from app.services import access_request_close, ringcentral_request_close
 
 logger = logging.getLogger(__name__)
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    """Start the access request close-out timer if it is switched on."""
+    """Start the close-out timers that are switched on."""
 
-    task = None
+    settings = get_settings()
+    tasks = []
 
-    if get_settings().access_request_autoclose != "off":
-        task = asyncio.create_task(access_request_close.run_forever())
+    if settings.access_request_autoclose != "off":
+        tasks.append(asyncio.create_task(access_request_close.run_forever()))
+
+    if settings.ringcentral_request_autoclose != "off":
+        tasks.append(asyncio.create_task(ringcentral_request_close.run_forever()))
 
     yield
 
-    if task:
+    for task in tasks:
         task.cancel()
         with suppress(asyncio.CancelledError):
             await task
