@@ -105,6 +105,8 @@ Sources: https://utk.teamdynamix.com/sbtdwebapi/swagger/v1/openapi.json (operati
   `Changed Status from "<b>Open</b>" to "<b>Resolved</b>".` (HTML). Used to spot tickets reopened after a close.
 - `GET /api/{appId}/tickets/statuses` lists the app's statuses with `StatusClass`.
 
+- Comment only (no status change): `NewStatusID: 0`. Used on the **sandbox** RingCentral form tickets to note the PCR360 SR number (`comment_on_ticket`).
+
 Source: openapi.json (`/api/{appId}/tickets/{id}/feed`, `TicketFeedEntry`, `FeedEntry`, `StatusClass`)
 
 ## 6. Models we rely on

@@ -23,7 +23,10 @@ from app.services.pcr_project_intake import (
     submit_project_intake,
     submit_test_project_intake,
 )
-from app.services.ringcentral_request import submit_ringcentral_request
+from app.services.ringcentral_request import (
+    finish_ringcentral_request,
+    submit_ringcentral_request,
+)
 
 router = APIRouter(
     prefix="/tdx",
@@ -44,9 +47,16 @@ def _processed(result: dict) -> dict:
 
 
 @router.post("/webhook")
-def ringcentral_request(payload: TDXWebhook):
-    """RingCentral Request form -> PCR360 (test) Service Request with attachments."""
-    return _processed(submit_ringcentral_request(payload.data))
+def ringcentral_request(payload: TDXWebhook, background: BackgroundTasks):
+    """
+    RingCentral Request form -> PCR360 (test) Service Request with its SDC
+    workflow. TDX gets its answer as soon as the SR exists; the SR number is
+    then noted on the TDX ticket and the attachments are copied.
+    """
+    result = submit_ringcentral_request(payload.data)
+    response = _processed(result)
+    background.add_task(finish_ringcentral_request, payload.data, result)
+    return response
 
 
 @router.post("/webhook/access_request")

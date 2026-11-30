@@ -116,6 +116,27 @@ def search_tickets(search_body: dict | None = None) -> list:
     ).json()
 
 
+def comment_on_ticket(ticket_id: int, comment: str, app_id: int | None = None) -> dict:
+    """
+    Add a private comment to a **sandbox** ticket, with no status change and
+    no email notifications (POST /api/{appId}/tickets/{id}/feed).
+    """
+
+    app_id = app_id or get_settings().tdx_app_id
+
+    return _request(
+        "post",
+        f"{_sandbox()}/api/{app_id}/tickets/{ticket_id}/feed",
+        json={
+            "NewStatusID": 0,
+            "Comments": comment,
+            "IsPrivate": True,
+            "IsRichHtml": False,
+            "Notify": [],
+        },
+    ).json()
+
+
 def download_attachment(content_uri: str) -> bytes:
     """Download an attachment's bytes from its ContentUri (sandbox TDX)."""
 

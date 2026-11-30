@@ -229,7 +229,7 @@ def test_ringcentral_request_creates_sr_then_uploads_attachments(client, http, t
     assert so["json"] == {
         "type": "SR",
         "csr": 1,
-        "description": "RingCentral New Request",
+        "description": "RingCentral New Request - Pat Doe (TDX 777)",
         "remarks": build_ringcentral_request_remarks(ticket),
     }
 
@@ -365,6 +365,117 @@ def test_ringcentral_request_puts_department_in_remarks(client, http, ticket):
 
     [so, *_] = http.pcr_calls()
     assert "Department: SPSF Student Health Services 115017<br><br>" in so["json"]["remarks"]
+
+
+# ---- Demo polish: SR title, TDX comment, attachments after the reply -----
+
+
+@pytest.mark.parametrize(
+    "requestor, account, expected",
+    [
+        ("Pat Doe", "SPSF Student Health Services 115017",
+         "RingCentral New Request - Pat Doe, SPSF Student Health Services 115017 (TDX 777)"),
+        ("Pat Doe", None, "RingCentral New Request - Pat Doe (TDX 777)"),
+        (None, "Police Control 110525", "RingCentral New Request - Police Control 110525 (TDX 777)"),
+        ("  ", "", "RingCentral New Request (TDX 777)"),
+    ],
+)
+def test_sr_description_names_requestor_department_and_ticket(ticket, requestor, account, expected):
+    ticket["RequestorName"] = requestor
+    ticket["AccountName"] = account
+
+    assert ringcentral_request.sr_description(ticket) == expected
+
+
+def test_long_sr_description_is_cut_short(ticket):
+    ticket["AccountName"] = "x" * 400
+
+    description = ringcentral_request.sr_description(ticket)
+
+    assert len(description) == ringcentral_request.MAX_DESCRIPTION
+    assert description.endswith("...")
+
+
+def test_ringcentral_request_notes_the_sr_on_the_sandbox_tdx_ticket(client, http, ticket):
+    client.post("/tdx/webhook", json_body={"data": ticket})
+
+    [feed] = [c for c in http.calls if c["url"].endswith("/feed")]
+    assert feed["method"] == "POST"
+    assert feed["url"] == "https://utk.teamdynamix.com/sbtdwebapi/api/2278/tickets/777/feed"
+    assert feed["json"] == {
+        "NewStatusID": 0,
+        "Comments": "PCR360 (test) Service Request SD-1 created. Added automatically by TS API.",
+        "IsPrivate": True,
+        "IsRichHtml": False,
+        "Notify": [],
+    }
+    assert not [c for c in http.calls if "/tdwebapi/" in c["url"]]  # never production TDX
+
+
+def test_ringcentral_request_uses_the_tickets_own_app(client, http, ticket):
+    ticket["AppID"] = 1234
+
+    client.post("/tdx/webhook", json_body={"data": ticket})
+
+    [feed] = [c for c in http.calls if c["url"].endswith("/feed")]
+    assert feed["url"] == "https://utk.teamdynamix.com/sbtdwebapi/api/1234/tickets/777/feed"
+
+
+def test_ringcentral_request_order_is_sr_workflow_comment_then_files(client, http, ticket):
+    client.post("/tdx/webhook", json_body={"data": ticket})
+
+    steps = []
+    for c in http.calls:
+        if c["url"].endswith("/api/auth"):
+            continue
+        if c["url"].endswith("/feed"):
+            steps.append("TDX comment")
+        elif "/attachments/" in c["url"]:
+            steps.append("download")
+        elif c["url"].endswith("/sql.json"):
+            steps.append("SQL")
+        else:
+            steps.append(c["json"]["type"])
+
+    assert steps == ["SR", "SQL", "WORKFLOW", "TDX comment", "download", "ATTACHMENT", "download", "ATTACHMENT"]
+
+
+def test_failed_tdx_comment_still_copies_the_files(client, http, ticket, monkeypatch):
+    def post(url, **kwargs):
+        if url.endswith("/feed"):
+            raise requests.ConnectionError("TDX down")
+        return http.post(url, **kwargs)
+
+    monkeypatch.setattr(requests, "post", post)
+
+    response = client.post("/tdx/webhook", json_body={"data": ticket})
+
+    assert response.status_code == 200
+    assert [c["json"]["type"] for c in http.pcr_calls() if c["json"].get("type") == "ATTACHMENT"] == [
+        "ATTACHMENT",
+        "ATTACHMENT",
+    ]
+
+
+def test_attachment_that_cannot_be_downloaded_is_noted_and_the_rest_still_copied(client, http, ticket):
+    http.tdx_missing_attachments = {"1"}
+
+    response = client.post("/tdx/webhook", json_body={"data": ticket})
+
+    assert response.status_code == 200
+    types = [c["json"].get("type") for c in http.pcr_calls()]
+    assert types == ["SR", None, "WORKFLOW", "REMARKS", "ATTACHMENT"]
+    [remark] = [c for c in http.pcr_calls() if c["json"].get("type") == "REMARKS"]
+    assert remark["url"] == PCR_TEST_URL
+    assert "a.pdf could not be copied from TDX ticket 777" in remark["json"]["remarks"]
+
+
+def test_failed_sr_sends_no_comment_and_no_files(client, http, ticket):
+    http.pcr_response = {"status": "failure", "message": "nope"}
+
+    client.post("/tdx/webhook", json_body={"data": ticket})
+
+    assert not [c for c in http.calls if c["url"].endswith("/feed") or "/attachments/" in c["url"]]
 
 
 # ---- Department -> workflow (SDC) routing ---------------------------------

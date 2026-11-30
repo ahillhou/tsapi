@@ -4,7 +4,7 @@ import logging
 import re
 
 from app.clients import pcr360
-from app.clients.tdx import download_attachment, get_ticket
+from app.clients.tdx import comment_on_ticket, download_attachment, get_ticket
 from app.services.tdx_remarks import (
     build_ringcentral_request_remarks,
     build_service_request_remarks,
@@ -13,6 +13,10 @@ from app.services.tdx_remarks import (
 logger = logging.getLogger(__name__)
 
 REQUEST_DESCRIPTION = "RingCentral New Request"
+
+# Longest SR description we send. PCR360 production has descriptions of
+# 500 characters, so this is well inside its limit.
+MAX_DESCRIPTION = 150
 
 # Departments whose requests go to the OIT Communications Design group's
 # workflow. Matched on the 6-digit department number in the ticket's
@@ -103,8 +107,37 @@ def _workflow_remark(sd_number: str, sdc: int, problem: str) -> None:
     )
 
 
+def sr_description(ticket: dict) -> str:
+    """
+    The SR's description, so requests can be told apart in PCR360's lists:
+    "RingCentral New Request - Pat Doe, SPSF Student Health Services 115017 (TDX 777)".
+    """
+
+    who = ", ".join(
+        part.strip() for part in (ticket.get("RequestorName"), ticket.get("AccountName")) if part and part.strip()
+    )
+    description = f"{REQUEST_DESCRIPTION} - {who}" if who else REQUEST_DESCRIPTION
+
+    if ticket.get("ID"):
+        description += f" (TDX {ticket['ID']})"
+
+    if len(description) > MAX_DESCRIPTION:
+        description = description[: MAX_DESCRIPTION - 3].rstrip() + "..."
+
+    return description
+
+
+def tdx_comment(sd_number: str) -> str:
+    return f"PCR360 (test) Service Request {sd_number} created. Added automatically by TS API."
+
+
 def submit_ringcentral_request(ticket: dict) -> dict:
-    """Create the Service Request and copy the ticket's attachments to it."""
+    """
+    Create the Service Request and copy its SDC's workflow onto it.
+
+    Attachments and the TDX comment come afterwards (finish_ringcentral_request),
+    after TDX has its answer, so large files can't hold up or fail the form.
+    """
 
     attachments = ticket.get("Attachments") or []
     design = is_design_department(ticket)
@@ -120,14 +153,9 @@ def submit_ringcentral_request(ticket: dict) -> dict:
         len(attachments),
     )
 
-    remarks = build_ringcentral_request_remarks(ticket)
-
-    # Create the SR first, then attach files one call each. Sending files
-    # with the create made PCR360 fail the whole record (HTTP 500 on an SO,
-    # 2026-11-10); this way a bad attachment never costs us the request.
     result = pcr360.create_service_request(
-        description=REQUEST_DESCRIPTION,
-        remarks=remarks,
+        description=sr_description(ticket),
+        remarks=build_ringcentral_request_remarks(ticket),
     )
 
     sd_number = result.get("servicedesk")
@@ -141,19 +169,47 @@ def submit_ringcentral_request(ticket: dict) -> dict:
     if sdc is not None:
         apply_sdc_workflow(sd_number, sdc)
 
-    for attachment in attachments:
-        file_content = download_attachment(attachment["ContentUri"])
-
-        upload = pcr360.upload_attachment(
-            sd_number=sd_number,
-            filename=attachment["Name"],
-            file_content=file_content,
-        )
-
-        if upload.get("status") in ("error", "failure"):
-            logger.error("Attachment %s was not added to %s: %s", attachment["Name"], sd_number, upload)
-
     return result
+
+
+def finish_ringcentral_request(ticket: dict, result: dict) -> None:
+    """
+    After TDX has its answer: note the SR number on the TDX ticket, then copy
+    the ticket's attachments to the SR one call each (sending files with the
+    create made PCR360 fail the whole record, 2026-11-10). Never raises: a
+    file that can't be copied gets a remark on the SR instead.
+    """
+
+    sd_number = result.get("servicedesk")
+    if not sd_number or result.get("status") in ("error", "failure"):
+        return
+
+    try:
+        comment_on_ticket(ticket["ID"], tdx_comment(sd_number), ticket.get("AppID"))
+        logger.info("Noted %s on TDX ticket %s", sd_number, ticket["ID"])
+    except Exception as exc:
+        logger.error("Could not comment on TDX ticket %s about %s: %s", ticket["ID"], sd_number, type(exc).__name__)
+
+    for attachment in ticket.get("Attachments") or []:
+        name = attachment.get("Name") or "attachment"
+
+        try:
+            file_content = download_attachment(attachment["ContentUri"])
+            upload = pcr360.upload_attachment(sd_number=sd_number, filename=name, file_content=file_content)
+            failed = upload.get("status") in ("error", "failure")
+        except Exception as exc:
+            logger.error("Attachment %s was not copied to %s: %s", name, sd_number, type(exc).__name__)
+            failed = True
+        else:
+            if failed:
+                logger.error("Attachment %s was not added to %s: %s", name, sd_number, upload)
+
+        if failed:
+            pcr360.add_remark(  # never raises
+                f"Attachment {name} could not be copied from TDX ticket {ticket['ID']}; "
+                "please get it from the ticket.",
+                sd_number=sd_number,
+            )
 
 
 def process_ringcentral_ticket(ticket_id: int) -> dict:
