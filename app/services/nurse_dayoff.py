@@ -36,6 +36,10 @@ COMMANDS = ("DAYOFF", "BACK")
 # is DAYOFF and "Back from my day off" is BACK.
 DAYOFF_WORDS = {"dayoff", "dayoffs", "off", "out", "ooo", "sick", "pto", "vacation"}
 BACK_WORDS = {"back", "return", "returning", "returned"}
+# "ON" (as in "I'm on", the pair to "OFF") means BACK, but only when the
+# text has no other command word: "on" is too common ("On PTO tomorrow",
+# "Off on Friday") to win over a real one.
+FALLBACK_BACK_WORDS = {"on"}
 
 # A token that is an extension number: "1234", "x1234", "ext1234", "#1234".
 _EXTENSION = re.compile(r"^(?:ext|x|#)?(\d{3,8})$")
@@ -58,6 +62,7 @@ def parse_command(message: str) -> dict | None:
         return None
 
     command = None
+    fallback = None
     target_extension = None
 
     for word in words:
@@ -68,6 +73,10 @@ def parse_command(message: str) -> dict | None:
             command = "DAYOFF"
         elif command is None and word in BACK_WORDS:
             command = "BACK"
+        elif word in FALLBACK_BACK_WORDS:
+            fallback = "BACK"
+
+    command = command or fallback
 
     return {
         "command": command or words[0].upper(),

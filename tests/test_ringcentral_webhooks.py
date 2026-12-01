@@ -67,7 +67,36 @@ def test_ways_to_give_an_extension(message, expected):
     assert parse_command(message) == {"command": command, "target_extension": extension}
 
 
-@pytest.mark.parametrize("message", ["hello", "office", "in the office", "on", "backup"])
+@pytest.mark.parametrize(
+    "message, expected",
+    [
+        ("OFF", ("DAYOFF", None)),
+        ("off 1234", ("DAYOFF", "1234")),
+        ("ON", ("BACK", None)),
+        ("on.", ("BACK", None)),
+        ("I'm on", ("BACK", None)),
+        ("on 1234", ("BACK", "1234")),
+        ("x1234 on", ("BACK", "1234")),
+        # "on" only counts when there's no other command word
+        ("On PTO tomorrow", ("DAYOFF", None)),
+        ("Off on Friday", ("DAYOFF", None)),
+        ("On vacation", ("DAYOFF", None)),
+        ("Back on today", ("BACK", None)),
+        ("on sick leave", ("DAYOFF", None)),
+    ],
+)
+def test_on_and_off(message, expected):
+    command, extension = expected
+    assert parse_command(message) == {"command": command, "target_extension": extension}
+
+
+def test_on_texts_back_disabled(client, rc):
+    response = client.post("/demo/dayoff", json_body={**DAYOFF, "command": "ON"})
+
+    assert response.json()["message"] == "Call rule disabled for Nurse 101."
+
+
+@pytest.mark.parametrize("message", ["hello", "office", "in the office", "online", "backup"])
 def test_other_texts_are_not_commands(message):
     assert parse_command(message)["command"] not in ("DAYOFF", "BACK")
 
