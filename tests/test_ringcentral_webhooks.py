@@ -30,12 +30,13 @@ def test_parse_command(message, expected):
         "Dayoff.",
         "DAY OFF!",
         "days off",
-        "I'm off today",
         "Taking the day off",
         "out",
         "I'm out sick",
         "OOO",
-        "Off today, back tomorrow",
+        "Out today, back tomorrow",
+        "Enable",
+        "enabled",
     ],
 )
 def test_ways_to_say_dayoff(message):
@@ -44,7 +45,7 @@ def test_ways_to_say_dayoff(message):
 
 @pytest.mark.parametrize(
     "message",
-    ["Back", "back.", "I'm back!", "Im back", "BACK IN", "Returning today", "Back from my day off"],
+    ["Back", "back.", "I'm back!", "Im back", "BACK IN", "Returning today", "Back from my day off", "Disable", "disabled"],
 )
 def test_ways_to_say_back(message):
     assert parse_command(message) == {"command": "BACK", "target_extension": None}
@@ -70,19 +71,22 @@ def test_ways_to_give_an_extension(message, expected):
 @pytest.mark.parametrize(
     "message, expected",
     [
-        ("OFF", ("DAYOFF", None)),
-        ("off 1234", ("DAYOFF", "1234")),
-        ("ON", ("BACK", None)),
-        ("on.", ("BACK", None)),
-        ("I'm on", ("BACK", None)),
-        ("on 1234", ("BACK", "1234")),
-        ("x1234 on", ("BACK", "1234")),
-        # "on" only counts when there's no other command word
+        # ON / ENABLE turn the rule on; OFF / DISABLE turn it off
+        ("ON", ("DAYOFF", None)),
+        ("on.", ("DAYOFF", None)),
+        ("on 1234", ("DAYOFF", "1234")),
+        ("x1234 on", ("DAYOFF", "1234")),
+        ("enable 1234", ("DAYOFF", "1234")),
+        ("OFF", ("BACK", None)),
+        ("off 1234", ("BACK", "1234")),
+        ("disable x1234", ("BACK", "1234")),
+        # ON / OFF only count when there's no other command word
         ("On PTO tomorrow", ("DAYOFF", None)),
-        ("Off on Friday", ("DAYOFF", None)),
         ("On vacation", ("DAYOFF", None)),
+        ("Off sick", ("DAYOFF", None)),
         ("Back on today", ("BACK", None)),
-        ("on sick leave", ("DAYOFF", None)),
+        ("Day off", ("DAYOFF", None)),  # one word, not OFF
+        ("off on", ("BACK", None)),  # first one wins
     ],
 )
 def test_on_and_off(message, expected):
@@ -90,10 +94,19 @@ def test_on_and_off(message, expected):
     assert parse_command(message) == {"command": command, "target_extension": extension}
 
 
-def test_on_texts_back_disabled(client, rc):
-    response = client.post("/demo/dayoff", json_body={**DAYOFF, "command": "ON"})
+@pytest.mark.parametrize(
+    "text, reply",
+    [
+        ("ON", "Call rule enabled for Nurse 101."),
+        ("Enable", "Call rule enabled for Nurse 101."),
+        ("OFF", "Call rule disabled for Nurse 101."),
+        ("Disable", "Call rule disabled for Nurse 101."),
+    ],
+)
+def test_on_off_enable_disable_text_back(client, rc, text, reply):
+    response = client.post("/demo/dayoff", json_body={**DAYOFF, "command": text})
 
-    assert response.json()["message"] == "Call rule disabled for Nurse 101."
+    assert response.json()["message"] == reply
 
 
 @pytest.mark.parametrize("message", ["hello", "office", "in the office", "online", "backup"])

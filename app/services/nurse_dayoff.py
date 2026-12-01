@@ -31,15 +31,17 @@ logger = logging.getLogger(__name__)
 COMMANDS = ("DAYOFF", "BACK")
 
 # Words that mean each command, so people can text it the way they'd say it:
-# "Day off", "day-off", "I'm out today", "OOO", "Back!", "I'm back"...
-# The first of these words in the text wins, so "Off today, back tomorrow"
+# "Day off", "day-off", "I'm out today", "OOO", "Enable", "Back!", "I'm back",
+# "Disable"... DAYOFF turns the out-of-office rule on, BACK turns it off.
+# The first of these words in the text wins, so "Out today, back tomorrow"
 # is DAYOFF and "Back from my day off" is BACK.
-DAYOFF_WORDS = {"dayoff", "dayoffs", "off", "out", "ooo", "sick", "pto", "vacation"}
-BACK_WORDS = {"back", "return", "returning", "returned"}
-# "ON" (as in "I'm on", the pair to "OFF") means BACK, but only when the
-# text has no other command word: "on" is too common ("On PTO tomorrow",
-# "Off on Friday") to win over a real one.
-FALLBACK_BACK_WORDS = {"on"}
+DAYOFF_WORDS = {"dayoff", "dayoffs", "out", "ooo", "sick", "pto", "vacation", "enable", "enabled"}
+BACK_WORDS = {"back", "return", "returning", "returned", "disable", "disabled"}
+# ON / OFF switch the rule itself: ON = rule on (DAYOFF), OFF = rule off
+# (BACK). They're common words ("On PTO tomorrow", "Off sick"), so they
+# count only when the text has no word above; then the first one wins.
+# "Day off" is read as one word (dayoff), not as OFF.
+FALLBACK_WORDS = {"on": "DAYOFF", "off": "BACK"}
 
 # A token that is an extension number: "1234", "x1234", "ext1234", "#1234".
 _EXTENSION = re.compile(r"^(?:ext|x|#)?(\d{3,8})$")
@@ -73,8 +75,8 @@ def parse_command(message: str) -> dict | None:
             command = "DAYOFF"
         elif command is None and word in BACK_WORDS:
             command = "BACK"
-        elif word in FALLBACK_BACK_WORDS:
-            fallback = "BACK"
+        elif fallback is None and word in FALLBACK_WORDS:
+            fallback = FALLBACK_WORDS[word]
 
     command = command or fallback
 
