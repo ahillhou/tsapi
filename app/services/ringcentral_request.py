@@ -127,6 +127,23 @@ def sr_description(ticket: dict) -> str:
     return description
 
 
+def find_requestor(ticket: dict) -> int | None:
+    """
+    The PCR360 (test) contact whose Primary email is the ticket's requestor
+    email, or None (no match, several, or the lookup failed). Never raises:
+    the requestor is still in the remarks either way.
+    """
+
+    try:
+        recid = pcr360.test_contact_by_email(ticket.get("RequestorEmail"))
+    except pcr360.PCR360Error as exc:
+        logger.warning("Requestor lookup failed for ticket %s: %s", ticket.get("ID"), exc)
+        return None
+
+    logger.info("Ticket %s requestor -> PCR360 contact %s", ticket.get("ID"), recid if recid else "none found")
+    return recid
+
+
 def tdx_comment(sd_number: str) -> str:
     return f"PCR360 (test) Service Request {sd_number} created. Added automatically by TS API."
 
@@ -153,10 +170,23 @@ def submit_ringcentral_request(ticket: dict) -> dict:
         len(attachments),
     )
 
-    result = pcr360.create_service_request(
-        description=sr_description(ticket),
-        remarks=build_ringcentral_request_remarks(ticket),
-    )
+    description = sr_description(ticket)
+    remarks = build_ringcentral_request_remarks(ticket)  # always has the requestor's name and email
+    requestor = find_requestor(ticket)
+
+    result = None
+    if requestor is not None:
+        try:
+            result = pcr360.create_service_request(description=description, remarks=remarks, requestor=requestor)
+        except pcr360.PCR360Error as exc:
+            logger.warning("PCR360 refused requestor contact %s (%s); creating the SR without it", requestor, exc)
+        else:
+            if not result.get("servicedesk") or result.get("status") in ("error", "failure"):
+                logger.warning("PCR360 refused requestor contact %s (%s); creating the SR without it", requestor, result)
+                result = None
+
+    if result is None:
+        result = pcr360.create_service_request(description=description, remarks=remarks)
 
     sd_number = result.get("servicedesk")
     if not sd_number or result.get("status") == "failure":

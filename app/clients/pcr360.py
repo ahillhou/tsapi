@@ -122,7 +122,7 @@ def create_service_order(
     return response.json()
 
 
-def create_service_request(description: str, remarks: str) -> dict:
+def create_service_request(description: str, remarks: str, requestor: int | None = None) -> dict:
     """
     Create a Service Request in PCR360 **test**.
 
@@ -130,6 +130,11 @@ def create_service_request(description: str, remarks: str) -> dict:
     (SR-000073..76, SR-000096). PCR360 ignores `sdc` on an SR (it created
     SR-000096 with no workflow, 2026-11-19), so an SDC's workflow is copied
     on afterwards with sdc_workflow_steps() + add_workflow_step().
+
+    `requestor` is a CONTACTS RECID; it fills the SR's Requestor field
+    (SR-000101, 2026-12-01). An unknown RECID makes PCR360 refuse the whole
+    SR (HTTP 400, "must reference a valid record in table [Requestor
+    Contacts]"), so callers retry without it.
     """
 
     payload = {
@@ -139,12 +144,42 @@ def create_service_request(description: str, remarks: str) -> dict:
         "remarks": remarks,
     }
 
+    if requestor is not None:
+        payload["requestor"] = requestor
+
     response = _post(_test_url(), payload)
 
     logger.info("PCR360 SR status %s: %s", response.status_code, _short(response))
 
     _raise_for_status(response)
     return response.json()
+
+
+# A contact by its Primary email (CONTACTS_EMAILS, type list code PRIMARY).
+CONTACT_BY_EMAIL_SQL = (
+    "SELECT DISTINCT E.CONTACTS_RECID FROM CONTACTS_EMAILS E "
+    "JOIN LISTS L ON L.RECID = E.EMAIL_TYPE_LISTS_RECID "
+    "WHERE L.CODE = 'PRIMARY' AND LOWER(E.EMAIL) = '{email}'"
+)
+
+
+def test_contact_by_email(email: str | None) -> int | None:
+    """
+    The RECID of the one contact in PCR360 **test** whose Primary email is
+    `email` (case ignored), or None if there is none, more than one, or the
+    email is blank. Read-only (sql.json); raises PCR360Error if the query fails.
+    """
+
+    email = (email or "").strip().lower()
+    if not email or "@" not in email:
+        return None
+
+    s = get_settings()
+    sql = CONTACT_BY_EMAIL_SQL.format(email=email.replace("'", "''").replace("\\", ""))
+    rows = _sql(s.pcr_test_host, s.pcr_test_api_key, sql, 5).get("results") or []
+    recids = {row.get("CONTACTS_RECID") for row in rows if row.get("CONTACTS_RECID")}
+
+    return int(recids.pop()) if len(recids) == 1 else None
 
 
 def _sql_url(host: str, api_key: str | None) -> str:

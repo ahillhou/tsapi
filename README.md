@@ -10,7 +10,7 @@ Runs in Docker on port 8000 behind the university VIP (VPN only).
 | `POST /tdx/webhook/access_request` | TDX PCR access form | Creates an Inquiry in PCR360 **production** |
 | `POST /tdx/webhook/project_intake` | TDX project intake form (production) | Creates a Project in PCR360 **production**, copies attachments |
 | `POST /tdx/webhook/test_project_intake` | TDX project intake form (sandbox) | Creates a Project in PCR360 test, copies attachments |
-| `POST /tdx/webhook` | TDX RingCentral request form (sandbox) | Creates a Service Request in PCR360 test with its SDC workflow, then notes the SR number on the TDX ticket (private comment) and copies attachments |
+| `POST /tdx/webhook` | TDX RingCentral request form (sandbox) | Creates a Service Request in PCR360 test with its SDC workflow and, when the requestor's email is a contact's Primary email, that contact as Requestor; then notes the SR number on the TDX ticket (private comment) and copies attachments |
 | `POST /demo/dayoff` | RingCentral SMS workflow | Toggles a nurse's out-of-office call rule, texts back the result |
 | `POST /ringcentral/dnd` | RingCentral workflow | Turns Do Not Disturb on/off |
 | `POST /ringcentral/parking_event` | RingCentral SMS workflow (Parking staff) | Turns a Parking event message on/off on queue 46031 **production**, texts back the result |

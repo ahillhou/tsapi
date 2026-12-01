@@ -44,6 +44,11 @@ Note HTTP status may still be 200 for a "failure" body (unverified). Check `stat
 - Useful optional: `description`, `remarks`, `due_date`, `source`, `urgency`, `requestor`, `owner` + `owner_type` (`contact` or `department`), `assoc_proj`, `udf_*` fields.
 - `status` may be set to `complete` or `finalize`; finalizing needs `finalized_date` (mm/dd/yyyy) and bills from that date. Completing needs `owner`. Do not set these casually.
 
+### Requestor (SR)
+- `requestor` on an SR create is a `CONTACTS` RECID and fills `SERVICE_DESK.REQUESTOR_CONTACTS_RECID` (SR-000101, test, 2026-12-01).
+- An unknown RECID fails the whole create: HTTP 400, `{"status":"failure","message":"The service desk item was not created: ... must reference a valid record in table [Requestor Contacts]"}`. So the RingCentral form retries without it.
+- Contact by email: `CONTACTS_EMAILS` (`CONTACTS_RECID`, `EMAIL`, `EMAIL_TYPE_LISTS_RECID` -> `LISTS.CODE` `PRIMARY`). On test every email row is Primary and no email belongs to two contacts (2026-12-01). Test has ~600 contacts, prod ~820, so most requestors won't match.
+
 ### SR -> SO conversion
 - Converting an SR to a Service Order in PCR360 changes the **same** `SERVICE_DESK` row: `SD_TYPE` goes from `sd-service-request` to `sd-service-order` and `SD_NUMBER` from `SR-000100` to `SO000100` (RECID, description, created date stay; test, 2026-11-30). No link table; find RingCentral requests by type + description. Completing an SO sets status `COMPLETE` and `COMPLETE_DATE`; `FINALIZED` keeps that date (`COMPLETED_RINGCENTRAL_ORDERS_SQL`).
 

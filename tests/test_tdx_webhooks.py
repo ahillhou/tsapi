@@ -216,13 +216,24 @@ def test_access_request_without_data_is_rejected(client, http):
 # ---- /tdx/webhook (RingCentral Request form -> PCR360 test SR) -----------
 
 
+def _is_contact_lookup(call):
+    return call["url"].endswith("/sql.json") and "CONTACTS_EMAILS" in call["json"]["sql"]
+
+
+def _rc_calls(http):
+    """PCR360 calls for a RingCentral request, minus the requestor lookup (tested on its own)."""
+
+    return [c for c in http.pcr_calls() if not _is_contact_lookup(c)]
+
+
+
 def test_ringcentral_request_creates_sr_then_uploads_attachments(client, http, ticket):
     response = client.post("/tdx/webhook", json_body={"data": ticket})
 
     assert response.status_code == 200
     assert response.json()["service_request"] == {"servicedesk": "SD-1"}
 
-    so, lookup, step, upload_a, upload_b = http.pcr_calls()
+    so, lookup, step, upload_a, upload_b = _rc_calls(http)
 
     assert so["url"] == PCR_TEST_URL
     assert so["headers"] == PCR_HEADERS
@@ -325,7 +336,7 @@ def test_ringcentral_request_failure_body_returns_502(client, http, ticket):
     response = client.post("/tdx/webhook", json_body={"data": ticket})
 
     assert response.status_code == 502
-    assert len(http.pcr_calls()) == 1
+    assert len(_rc_calls(http)) == 1
 
 
 def test_ringcentral_request_without_attachments_sends_no_files(client, http, ticket):
@@ -334,7 +345,7 @@ def test_ringcentral_request_without_attachments_sends_no_files(client, http, ti
     response = client.post("/tdx/webhook", json_body={"data": ticket})
 
     assert response.status_code == 200
-    calls = http.pcr_calls()
+    calls = _rc_calls(http)
     assert [c["json"].get("type") for c in calls] == ["SR", None, "WORKFLOW"]
     assert "files" not in calls[0]["json"]
 
@@ -363,7 +374,7 @@ def test_ringcentral_request_puts_department_in_remarks(client, http, ticket):
 
     client.post("/tdx/webhook", json_body={"data": ticket})
 
-    [so, *_] = http.pcr_calls()
+    [so, *_] = _rc_calls(http)
     assert "Department: SPSF Student Health Services 115017<br><br>" in so["json"]["remarks"]
 
 
@@ -428,7 +439,9 @@ def test_ringcentral_request_order_is_sr_workflow_comment_then_files(client, htt
     for c in http.calls:
         if c["url"].endswith("/api/auth"):
             continue
-        if c["url"].endswith("/feed"):
+        if c["url"].endswith("/sql.json") and "CONTACTS_EMAILS" in c["json"]["sql"]:
+            steps.append("requestor lookup")
+        elif c["url"].endswith("/feed"):
             steps.append("TDX comment")
         elif "/attachments/" in c["url"]:
             steps.append("download")
@@ -437,7 +450,17 @@ def test_ringcentral_request_order_is_sr_workflow_comment_then_files(client, htt
         else:
             steps.append(c["json"]["type"])
 
-    assert steps == ["SR", "SQL", "WORKFLOW", "TDX comment", "download", "ATTACHMENT", "download", "ATTACHMENT"]
+    assert steps == [
+        "requestor lookup",
+        "SR",
+        "SQL",
+        "WORKFLOW",
+        "TDX comment",
+        "download",
+        "ATTACHMENT",
+        "download",
+        "ATTACHMENT",
+    ]
 
 
 def test_failed_tdx_comment_still_copies_the_files(client, http, ticket, monkeypatch):
@@ -451,7 +474,7 @@ def test_failed_tdx_comment_still_copies_the_files(client, http, ticket, monkeyp
     response = client.post("/tdx/webhook", json_body={"data": ticket})
 
     assert response.status_code == 200
-    assert [c["json"]["type"] for c in http.pcr_calls() if c["json"].get("type") == "ATTACHMENT"] == [
+    assert [c["json"]["type"] for c in _rc_calls(http) if c["json"].get("type") == "ATTACHMENT"] == [
         "ATTACHMENT",
         "ATTACHMENT",
     ]
@@ -463,9 +486,9 @@ def test_attachment_that_cannot_be_downloaded_is_noted_and_the_rest_still_copied
     response = client.post("/tdx/webhook", json_body={"data": ticket})
 
     assert response.status_code == 200
-    types = [c["json"].get("type") for c in http.pcr_calls()]
+    types = [c["json"].get("type") for c in _rc_calls(http)]
     assert types == ["SR", None, "WORKFLOW", "REMARKS", "ATTACHMENT"]
-    [remark] = [c for c in http.pcr_calls() if c["json"].get("type") == "REMARKS"]
+    [remark] = [c for c in _rc_calls(http) if c["json"].get("type") == "REMARKS"]
     assert remark["url"] == PCR_TEST_URL
     assert "a.pdf could not be copied from TDX ticket 777" in remark["json"]["remarks"]
 
@@ -482,7 +505,7 @@ def test_failed_sr_sends_no_comment_and_no_files(client, http, ticket):
 
 
 def _sdc_looked_up(http):
-    [lookup] = [c for c in http.pcr_calls() if c["url"].endswith("/sql.json")]
+    [lookup] = [c for c in _rc_calls(http) if c["url"].endswith("/sql.json")]
     return int(re.search(r"SDC_RECID = (\d+)", lookup["json"]["sql"]).group(1))
 
 
@@ -558,18 +581,18 @@ def test_every_sdc_step_is_copied_in_order(client, http, ticket, sdcs):
 
     assert response.status_code == 200
     assert _sdc_looked_up(http) == 11
-    steps = [c["json"] for c in http.pcr_calls() if c["json"].get("type") == "WORKFLOW"]
+    steps = [c["json"] for c in _rc_calls(http) if c["json"].get("type") == "WORKFLOW"]
     assert steps == [
         {"type": "WORKFLOW", "sd_number": "SD-1", "sequence": 100, "workgroup": 9,
          "billable": 0, "status": "PENDING"},
         {"type": "WORKFLOW", "sd_number": "SD-1", "sequence": 200, "workgroup": 13,
          "billable": 0, "status": "PENDING", "worker": 566},
     ]
-    assert not [c for c in http.pcr_calls() if c["json"].get("type") == "REMARKS"]
+    assert not [c for c in _rc_calls(http) if c["json"].get("type") == "REMARKS"]
 
 
 def _remark_texts(http):
-    return [c["json"]["remarks"] for c in http.pcr_calls() if c["json"].get("type") == "REMARKS"]
+    return [c["json"]["remarks"] for c in _rc_calls(http) if c["json"].get("type") == "REMARKS"]
 
 
 def test_failed_step_leaves_a_remark_and_keeps_the_sr(client, http, ticket, sdcs):
@@ -602,7 +625,7 @@ def test_unreadable_or_empty_sdc_leaves_a_remark(client, http, ticket, sdcs, fai
     response = client.post("/tdx/webhook", json_body={"data": ticket})
 
     assert response.status_code == 200
-    assert not [c for c in http.pcr_calls() if c["json"].get("type") == "WORKFLOW"]
+    assert not [c for c in _rc_calls(http) if c["json"].get("type") == "WORKFLOW"]
     assert _remark_texts(http) == [f"SDC 22: {problem}. Please assign this request to its workgroup manually."]
 
 
@@ -628,8 +651,8 @@ def test_no_sdc_sent_when_unset(client, http, ticket, monkeypatch):
 
     client.post("/tdx/webhook", json_body={"data": ticket})
 
-    assert [c["json"].get("type") for c in http.pcr_calls()][:2] == ["SR", "ATTACHMENT"]
-    assert not [c for c in http.pcr_calls() if c["url"].endswith("/sql.json")]
+    assert [c["json"].get("type") for c in _rc_calls(http)][:2] == ["SR", "ATTACHMENT"]
+    assert not [c for c in _rc_calls(http) if c["url"].endswith("/sql.json")]
 
 
 # ---- /tdx/webhook/test_access_request (PCR360 test) -----------------------
@@ -716,3 +739,136 @@ def test_sd_target(servicedesk, target):
     from app.clients import pcr360
 
     assert pcr360.sd_target(servicedesk) == target
+
+
+# ---- Requestor: TDX requestor email -> PCR360 contact (Primary email) ------
+
+
+def _sr_creates(http):
+    return [c["json"] for c in http.pcr_calls() if c["json"].get("type") == "SR"]
+
+
+def test_requestor_email_is_looked_up_in_pcr_test(client, http, ticket):
+    ticket["RequestorEmail"] = " Pat@Example.EDU "
+
+    client.post("/tdx/webhook", json_body={"data": ticket})
+
+    [lookup] = [c for c in http.pcr_calls() if _is_contact_lookup(c)]
+    assert lookup["url"] == PCR_TEST_SQL_URL
+    assert lookup["json"] == {
+        "sql": "SELECT DISTINCT E.CONTACTS_RECID FROM CONTACTS_EMAILS E "
+        "JOIN LISTS L ON L.RECID = E.EMAIL_TYPE_LISTS_RECID "
+        "WHERE L.CODE = 'PRIMARY' AND LOWER(E.EMAIL) = 'pat@example.edu'",
+        "limit": 5,
+    }
+
+
+def test_matched_requestor_is_sent_on_the_sr(client, http, ticket):
+    http.contact_results = [{"CONTACTS_RECID": "514"}]
+
+    response = client.post("/tdx/webhook", json_body={"data": ticket})
+
+    assert response.status_code == 200
+    [sr] = _sr_creates(http)
+    assert sr == {
+        "type": "SR",
+        "csr": 1,
+        "description": "RingCentral New Request - Pat Doe (TDX 777)",
+        "remarks": build_ringcentral_request_remarks(ticket),
+        "requestor": 514,
+    }
+    assert "Requestor Email: pat@example.edu" in sr["remarks"]
+
+
+@pytest.mark.parametrize(
+    "contacts",
+    [[], [{"CONTACTS_RECID": "514"}, {"CONTACTS_RECID": "515"}], [{"CONTACTS_RECID": None}]],
+    ids=["no match", "several contacts", "blank"],
+)
+def test_no_single_match_sends_no_requestor(client, http, ticket, contacts):
+    http.contact_results = contacts
+
+    client.post("/tdx/webhook", json_body={"data": ticket})
+
+    [sr] = _sr_creates(http)
+    assert "requestor" not in sr
+
+
+@pytest.mark.parametrize("email", [None, "", "   ", "not-an-email"])
+def test_blank_or_odd_email_is_not_looked_up(client, http, ticket, email):
+    ticket["RequestorEmail"] = email
+
+    client.post("/tdx/webhook", json_body={"data": ticket})
+
+    assert not [c for c in http.pcr_calls() if _is_contact_lookup(c)]
+    assert "requestor" not in _sr_creates(http)[0]
+
+
+def test_quote_in_email_cannot_break_the_query(ticket):
+    from app.clients import pcr360
+
+    sql = pcr360.CONTACT_BY_EMAIL_SQL.format(email="o'brien@example.edu".replace("'", "''"))
+    assert "LOWER(E.EMAIL) = 'o''brien@example.edu'" in sql
+
+
+def test_failed_lookup_still_creates_the_sr_without_requestor(client, http, ticket, monkeypatch):
+    def post(url, **kwargs):
+        if _is_contact_lookup({"url": url, "json": kwargs["json"]}):
+            raise requests.ConnectionError("PCR down")
+        return http.post(url, **kwargs)
+
+    monkeypatch.setattr(requests, "post", post)
+
+    response = client.post("/tdx/webhook", json_body={"data": ticket})
+
+    assert response.status_code == 200
+    [sr] = _sr_creates(http)
+    assert "requestor" not in sr
+
+
+def test_refused_requestor_retries_without_it(client, http, ticket, monkeypatch):
+    http.contact_results = [{"CONTACTS_RECID": "999"}]
+
+    def post(url, **kwargs):
+        response = http.post(url, **kwargs)
+        if kwargs["json"].get("requestor"):
+            response.status_code = 400
+            response._json = {"status": "failure", "message": "must reference a valid record in table [Requestor Contacts]"}
+            response.text = str(response._json)
+        return response
+
+    monkeypatch.setattr(requests, "post", post)
+
+    response = client.post("/tdx/webhook", json_body={"data": ticket})
+
+    assert response.status_code == 200
+    assert response.json()["service_request"] == {"servicedesk": "SD-1"}
+    first, second = _sr_creates(http)
+    assert first["requestor"] == 999
+    assert second == {k: v for k, v in first.items() if k != "requestor"}
+
+
+def test_failure_body_with_requestor_retries_without_it(client, http, ticket, monkeypatch):
+    http.contact_results = [{"CONTACTS_RECID": "514"}]
+
+    def post(url, **kwargs):
+        response = http.post(url, **kwargs)
+        if kwargs["json"].get("requestor"):
+            response._json = {"status": "failure", "message": "nope"}
+        return response
+
+    monkeypatch.setattr(requests, "post", post)
+
+    response = client.post("/tdx/webhook", json_body={"data": ticket})
+
+    assert response.status_code == 200
+    assert ["requestor" in sr for sr in _sr_creates(http)] == [True, False]
+
+
+def test_sr_that_fails_without_requestor_is_still_a_502(client, http, ticket):
+    http.pcr_response = {"status": "failure", "message": "Invalid"}
+
+    response = client.post("/tdx/webhook", json_body={"data": ticket})
+
+    assert response.status_code == 502
+    assert len(_sr_creates(http)) == 1  # no requestor matched, so no retry

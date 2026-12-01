@@ -117,6 +117,8 @@ class FakeHTTP:
         self.sql_status = 200
         self.sql_response = None  # overrides the body below when set
         self.sql_results = [{"SEQUENCE": "100", "WORKGROUPS_RECID": "6", "WORKER_CONTACTS_RECID": None}]
+        # Answer to the contact-by-email query (CONTACTS_EMAILS); no match by default.
+        self.contact_results = []
         # Production TDX tickets by ID (GET /api/tickets/{id}); others 404.
         self.prod_tickets = {}
         # Production ticket feeds by ID (GET /api/{app}/tickets/{id}/feed); default empty.
@@ -159,6 +161,9 @@ class FakeHTTP:
 
         if self._is_tdx(url):
             return FakeResponse(json_data=[{"ID": 777}])
+
+        if url.endswith("/sql.json") and "CONTACTS_EMAILS" in (json or {}).get("sql", ""):
+            return FakeResponse(self.sql_status, {"status": "success", "results": self.contact_results})
 
         if url.endswith("/sql.json"):
             body = self.sql_response or {"status": "success", "results": self.sql_results}
