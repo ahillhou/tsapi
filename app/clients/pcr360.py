@@ -196,6 +196,41 @@ def test_contact_by_email(email: str | None) -> int | None:
     return int(recids.pop()) if len(recids) == 1 else None
 
 
+# The choices of dropdown UDFs. PCR360 keeps a dropdown UDF's choices in
+# the list type named UDF_<IDENTIFIER> (Admin > User Defined Fields >
+# Dropdown Options), and the API stores the chosen LISTS.RECID: on an SO
+# create, udf_RC_LOCATION=464 stored "Hybrid", while the text or code was
+# silently ignored (test, SO-000108, 2026-12-01).
+UDF_CHOICES_SQL = (
+    "SELECT T.TYPE, L.RECID, L.VALUE FROM LISTS L "
+    "JOIN LIST_TYPES T ON T.RECID = L.LIST_TYPES_RECID "
+    "WHERE T.TYPE IN ({types}) AND L.STATUS = 1"
+)
+
+
+def test_udf_choices(identifiers: list[str]) -> dict[str, dict[str, int]]:
+    """
+    Active choices of dropdown UDFs in PCR360 **test**:
+    {identifier: {choice text (lower case): list RECID}}. Read-only
+    (sql.json); raises PCR360Error if the query fails.
+    """
+
+    if not identifiers:
+        return {}
+
+    s = get_settings()
+    types = ", ".join("'UDF_" + i.replace("'", "") + "'" for i in identifiers)
+    rows = _sql(s.pcr_test_host, s.pcr_test_api_key, UDF_CHOICES_SQL.format(types=types), 500).get("results") or []
+
+    choices: dict[str, dict[str, int]] = {i: {} for i in identifiers}
+    for row in rows:
+        identifier = (row.get("TYPE") or "")[len("UDF_"):]
+        if identifier in choices and row.get("RECID") and row.get("VALUE"):
+            choices[identifier][row["VALUE"].strip().lower()] = int(row["RECID"])
+
+    return choices
+
+
 def _sql_url(host: str, api_key: str | None) -> str:
     return f"{host}/api/{api_key}/sql.json"
 

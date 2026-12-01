@@ -119,6 +119,17 @@ class FakeHTTP:
         self.sql_results = [{"SEQUENCE": "100", "WORKGROUPS_RECID": "6", "WORKER_CONTACTS_RECID": None}]
         # Answer to the contact-by-email query (CONTACTS_EMAILS); no match by default.
         self.contact_results = []
+        # Answer to the dropdown UDF choices query (LIST_TYPES): the sample
+        # ticket's answers (see SAMPLE_TICKET) are choices 1-4.
+        self.udf_choice_results = [
+            {"TYPE": "UDF_RC_EXTENSION", "RECID": "1", "VALUE": "New"},
+            {"TYPE": "UDF_RC_EXTENSION", "RECID": "11", "VALUE": "Taking Over Someone Else's Number"},
+            {"TYPE": "UDF_RC_LOCATION", "RECID": "2", "VALUE": "Campus"},
+            {"TYPE": "UDF_RC_LOCATION", "RECID": "22", "VALUE": "Hybrid"},
+            {"TYPE": "UDF_RC_ACCOUNT_TYPE", "RECID": "3", "VALUE": "Standard"},
+            {"TYPE": "UDF_RC_DESK_PHONE", "RECID": "4", "VALUE": "Yes"},
+            {"TYPE": "UDF_RC_DESK_PHONE", "RECID": "44", "VALUE": "No"},
+        ]
         # Production TDX tickets by ID (GET /api/tickets/{id}); others 404.
         self.prod_tickets = {}
         # Production ticket feeds by ID (GET /api/{app}/tickets/{id}/feed); default empty.
@@ -161,6 +172,9 @@ class FakeHTTP:
 
         if self._is_tdx(url):
             return FakeResponse(json_data=[{"ID": 777}])
+
+        if url.endswith("/sql.json") and "LIST_TYPES" in (json or {}).get("sql", ""):
+            return FakeResponse(self.sql_status, {"status": "success", "results": self.udf_choice_results})
 
         if url.endswith("/sql.json") and "CONTACTS_EMAILS" in (json or {}).get("sql", ""):
             return FakeResponse(self.sql_status, {"status": "success", "results": self.contact_results})

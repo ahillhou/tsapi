@@ -221,24 +221,28 @@ def _is_contact_lookup(call):
 
 
 # The sample ticket's form answers as PCR360 UDFs (see conftest.SAMPLE_TICKET).
+# Dropdowns are sent as the choice's list RECID (FakeHTTP.udf_choice_results).
 SAMPLE_UDFS = {
-    "udf_RC_EXT_REQUEST": "New",
+    "udf_RC_EXTENSION": 1,
     "udf_RC_EXIST_EXT": "4-1234",
-    "udf_RC_ACCOUNT_TYPE": "Standard",
-    "udf_RC_LOCATION": "Campus",
+    "udf_RC_LOCATION": 2,
     "udf_RC_OUTBOUND_ID": "Main",
-    "udf_RC_QUEUE": 1,
-    "udf_RC_QUEUE_LIST": "Q1",
-    "udf_RC_DESK_PHONE": 1,
-    "udf_RC_DATA_PORT": "P12",
     "udf_RC_DASH_COA": "COA1",
+    "udf_RC_ACCOUNT_TYPE": 3,
+    "udf_RC_QUEUE_LIST": "Q1",
+    "udf_RC_DESK_PHONE": 4,
+    "udf_RC_DATA_PORT": "P12",
 }
 
 
-def _rc_calls(http):
-    """PCR360 calls for a RingCentral request, minus the requestor lookup (tested on its own)."""
+def _is_choices_lookup(call):
+    return call["url"].endswith("/sql.json") and "LIST_TYPES" in call["json"]["sql"]
 
-    return [c for c in http.pcr_calls() if not _is_contact_lookup(c)]
+
+def _rc_calls(http):
+    """PCR360 calls for a RingCentral request, minus the requestor and dropdown lookups (tested on their own)."""
+
+    return [c for c in http.pcr_calls() if not _is_contact_lookup(c) and not _is_choices_lookup(c)]
 
 
 
@@ -458,6 +462,8 @@ def test_ringcentral_request_order_is_sr_workflow_comment_then_files(client, htt
             continue
         if c["url"].endswith("/sql.json") and "CONTACTS_EMAILS" in c["json"]["sql"]:
             steps.append("requestor lookup")
+        elif c["url"].endswith("/sql.json") and "LIST_TYPES" in c["json"]["sql"]:
+            steps.append("dropdown choices")
         elif c["url"].endswith("/feed"):
             steps.append("TDX comment")
         elif "/attachments/" in c["url"]:
@@ -469,6 +475,7 @@ def test_ringcentral_request_order_is_sr_workflow_comment_then_files(client, htt
 
     assert steps == [
         "requestor lookup",
+        "dropdown choices",
         "SO",
         "SQL",
         "WORKFLOW",
@@ -899,33 +906,136 @@ def test_sr_that_fails_without_requestor_is_still_a_502(client, http, ticket):
 # ---- Form answers -> RC_* UDFs on the Service Order ------------------------
 
 
-def test_form_udfs_map_every_answer(ticket):
-    assert {f"udf_{k}": v for k, v in ringcentral_request.form_udfs(ticket).items()} == SAMPLE_UDFS
+CHOICES = {
+    "RC_EXTENSION": {"new utk ringcentral extension": 461, "taking over someone else's number": 462},
+    "RC_LOCATION": {"on campus": 463, "hybrid": 464, "fully remote": 465},
+    "RC_ACCOUNT_TYPE": {"standard ringcentral user": 466, "student worker softphone": 467},
+    "RC_DESK_PHONE": {"yes": 470, "no": 471},
+}
 
 
-@pytest.mark.parametrize("answer, expected", [("Yes", 1), ("no", 0), (" YES ", 1), ("Maybe", None), ("", None)])
-def test_yes_no_answers_become_checkboxes(ticket, answer, expected):
-    ticket["Attributes"] = [{"Name": "RC Physical Handset", "ValueText": answer}]
-
-    assert ringcentral_request.form_udfs(ticket).get("RC_DESK_PHONE") == expected
+def _udfs(attributes):
+    return ringcentral_request.form_udfs({"ID": 1, "Attributes": attributes}, CHOICES)
 
 
-def test_empty_and_unknown_fields_are_left_out(ticket):
-    ticket["Attributes"] = [
+def test_form_udfs_map_every_answer(ticket, http):
+    choices = ringcentral_request.dropdown_choices()
+
+    assert {f"udf_{k}": v for k, v in ringcentral_request.form_udfs(ticket, choices).items()} == SAMPLE_UDFS
+
+
+def test_real_form_answers_map_to_the_pcr_test_udfs():
+    # Answers as the sandbox form sends them (ticket 24614821) and the PCR360
+    # test list RECIDs (2026-12-01).
+    assert _udfs([
+        {"Name": "RC Ext Options", "ValueText": "New UTK RingCentral Extension"},
+        {"Name": "RC Location", "ValueText": "On Campus"},
+        {"Name": "RC Address", "ValueText": "Room 101"},
+        {"Name": "RC Outbound ID", "ValueText": "Primary Number"},
+        {"Name": "RC DASH COA", "ValueText": "1010101010"},
+        {"Name": "RC Account Type", "ValueText": "Standard RingCentral User"},
+        {"Name": "RC Queue Options", "ValueText": "No"},
+        {"Name": "RC Physical Handset", "ValueText": "Yes"},
+        {"Name": "RC Physical Handset Data Port", "ValueText": "2"},
+    ]) == {
+        "RC_EXTENSION": 461,
+        "RC_LOCATION": 463,
+        "RC_LOCATION_DETAILS": "Room 101",
+        "RC_OUTBOUND_ID": "Primary Number",
+        "RC_DASH_COA": "1010101010",
+        "RC_ACCOUNT_TYPE": 466,
+        "RC_DESK_PHONE": 470,
+        "RC_DATA_PORT": "2",
+    }
+
+
+def test_takeover_and_queue_answers():
+    assert _udfs([
+        {"Name": "RC Ext Options", "ValueText": "Taking Over Someone Else's Number"},
+        {"Name": "RC Exist Ext", "ValueText": "4-1234"},
+        {"Name": "RC Queue Options", "ValueText": "Yes"},
+        {"Name": "RC Queue Options List", "ValueText": "Help Desk\nBilling"},
+    ]) == {"RC_EXTENSION": 462, "RC_EXIST_EXT": "4-1234", "RC_QUEUE_LIST": "Help Desk\nBilling"}
+
+
+@pytest.mark.parametrize(
+    "outbound, other, expected",
+    [
+        ("Primary Number", None, "Primary Number"),
+        ("Main Department Number", "", "Main Department Number"),
+        ("Another 4-XXXX Number", "4-5678", "4-5678"),
+        ("another 4-xxxx number", "4-5678", "4-5678"),
+        ("Another 4-XXXX Number", None, "Another 4-XXXX Number"),
+        ("Primary Number", "4-5678", "Primary Number"),
+    ],
+)
+def test_outbound_caller_id_shows_the_number_when_another_is_chosen(outbound, other, expected):
+    attributes = [{"Name": "RC Outbound ID", "ValueText": outbound}]
+    if other is not None:
+        attributes.append({"Name": "RC Outbound ID Other", "ValueText": other})
+
+    assert _udfs(attributes) == {"RC_OUTBOUND_ID": expected}
+
+
+@pytest.mark.parametrize("answer, expected", [("Yes", 470), ("no", 471), (" YES ", 470), ("Maybe", None)])
+def test_dropdown_answers_match_choices_case_insensitively(answer, expected):
+    assert _udfs([{"Name": "RC Physical Handset", "ValueText": answer}]).get("RC_DESK_PHONE") == expected
+
+
+def test_reworded_choice_is_left_out_not_guessed():
+    assert _udfs([{"Name": "RC Location", "ValueText": "Partly Remote"}]) == {}
+
+
+def test_empty_and_unknown_fields_are_left_out():
+    assert _udfs([
         {"Name": "RC Exist Ext", "ValueText": ""},
         {"Name": "RC Address", "ValueText": None},
         {"Name": "RC Location", "ValueText": "  Hybrid  "},
+        {"Name": "RC Queue Options", "ValueText": "Yes"},  # no UDF of its own: the queue list says it
         {"Name": "Something Else", "ValueText": "x"},
-    ]
-
-    assert ringcentral_request.form_udfs(ticket) == {"RC_LOCATION": "Hybrid"}
+    ]) == {"RC_LOCATION": 464}
 
 
-def test_both_copies_of_the_form_fields_map_by_name(ticket):
+def test_both_copies_of_the_form_fields_map_by_name():
     # The sandbox has two attribute sets (158xxx and 159xxx) with the same names.
-    ticket["Attributes"] = [{"ID": 159979, "Name": "RC Ext Options", "ValueText": "Taking Over Someone Else's Number"}]
+    assert _udfs([{"ID": 159979, "Name": "RC Ext Options", "ValueText": "New UTK RingCentral Extension"}]) == {
+        "RC_EXTENSION": 461
+    }
 
-    assert ringcentral_request.form_udfs(ticket) == {"RC_EXT_REQUEST": "Taking Over Someone Else's Number"}
+
+def test_choices_are_read_from_pcr_test_for_the_four_dropdowns(client, http, ticket):
+    client.post("/tdx/webhook", json_body={"data": ticket})
+
+    [lookup] = [c for c in http.pcr_calls() if _is_choices_lookup(c)]
+    assert lookup["url"] == PCR_TEST_SQL_URL
+    assert lookup["json"] == {
+        "sql": "SELECT T.TYPE, L.RECID, L.VALUE FROM LISTS L "
+        "JOIN LIST_TYPES T ON T.RECID = L.LIST_TYPES_RECID "
+        "WHERE T.TYPE IN ('UDF_RC_EXTENSION', 'UDF_RC_LOCATION', 'UDF_RC_ACCOUNT_TYPE', 'UDF_RC_DESK_PHONE') "
+        "AND L.STATUS = 1",
+        "limit": 500,
+    }
+
+
+def test_unreadable_choices_still_create_the_so_without_dropdowns(client, http, ticket, monkeypatch):
+    def post(url, **kwargs):
+        if _is_choices_lookup({"url": url, "json": kwargs["json"]}):
+            raise requests.ConnectionError("PCR down")
+        return http.post(url, **kwargs)
+
+    monkeypatch.setattr(requests, "post", post)
+
+    response = client.post("/tdx/webhook", json_body={"data": ticket})
+
+    assert response.status_code == 200
+    [so] = _sr_creates(http)
+    assert {k for k in so if k.startswith("udf_")} == {
+        "udf_RC_EXIST_EXT",
+        "udf_RC_OUTBOUND_ID",
+        "udf_RC_DASH_COA",
+        "udf_RC_QUEUE_LIST",
+        "udf_RC_DATA_PORT",
+    }
 
 
 def test_refused_udfs_retry_without_them(client, http, ticket, monkeypatch):
@@ -943,7 +1053,7 @@ def test_refused_udfs_retry_without_them(client, http, ticket, monkeypatch):
 
     assert response.status_code == 200
     first, second = _sr_creates(http)
-    assert "udf_RC_QUEUE" in first
+    assert "udf_RC_DESK_PHONE" in first
     assert second == {
         "type": "SO",
         "csr": 1,
@@ -967,4 +1077,4 @@ def test_retries_drop_requestor_then_udfs(client, http, ticket, monkeypatch):
 
     assert response.status_code == 200
     tries = _sr_creates(http)
-    assert [("requestor" in t, "udf_RC_QUEUE" in t) for t in tries] == [(True, True), (False, True), (False, False)]
+    assert [("requestor" in t, "udf_RC_DESK_PHONE" in t) for t in tries] == [(True, True), (False, True), (False, False)]

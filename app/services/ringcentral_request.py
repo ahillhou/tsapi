@@ -1,8 +1,9 @@
 """
 TDX "RingCentral Request" form -> PCR360 Service Order (test).
 
-The form's answers go into the SO's RC_* User Defined Fields (and the full
-form into the remarks). It used to create a Service Request, but PCR360's
+The form's answers go into the SO's RC_* User Defined Fields, laid out
+like the form (dropdowns for its choice questions), and the full form into
+the remarks. It used to create a Service Request, but PCR360's
 API drops UDFs on an SR and can't set them afterwards, so since 2026-12-01
 it creates the Service Order directly.
 """
@@ -21,26 +22,31 @@ logger = logging.getLogger(__name__)
 
 REQUEST_DESCRIPTION = "RingCentral New Request"
 
-# Form field (TDX attribute name) -> PCR360 UDF identifier (PCR360 test,
-# Admin > User Defined Fields, RECIDs 88-99, associated with Service Orders).
-# Empty answers are left out.
+# The form's answers go into these PCR360 (test) UDFs, which are associated
+# with Service Orders and ordered like the form (Admin > User Defined Fields
+# > UDF Order). Empty answers are left out.
+#
+# Form field (TDX attribute name) -> text/textarea UDF identifier.
 TEXT_UDFS = {
-    "RC Ext Options": "RC_EXT_REQUEST",
-    "RC Exist Ext": "RC_EXIST_EXT",
-    "RC Account Type": "RC_ACCOUNT_TYPE",
-    "RC Location": "RC_LOCATION",
-    "RC Address": "RC_LOCATION_DETAILS",
-    "RC Outbound ID": "RC_OUTBOUND_ID",
-    "RC Outbound ID Other": "RC_OUTBOUND_OTHER",
-    "RC Queue Options List": "RC_QUEUE_LIST",
-    "RC Physical Handset Data Port": "RC_DATA_PORT",
-    "RC DASH COA": "RC_DASH_COA",
+    "RC Exist Ext": "RC_EXIST_EXT",  # RC Number Being Taken Over
+    "RC Address": "RC_LOCATION_DETAILS",  # RC Work Location Details
+    "RC DASH COA": "RC_DASH_COA",  # RC Billing Account (DASH CoA)
+    "RC Queue Options List": "RC_QUEUE_LIST",  # RC Queue(s); empty = no queue
+    "RC Physical Handset Data Port": "RC_DATA_PORT",  # RC Desk Phone Data Port
 }
-# Yes/No answers -> checkbox UDFs (1/0). Anything else is left out.
-CHECKBOX_UDFS = {
-    "RC Queue Options": "RC_QUEUE",
-    "RC Physical Handset": "RC_DESK_PHONE",
+# Form field -> dropdown UDF identifier. The answer is matched (case
+# ignored) to the dropdown's choices, which are the form's choices; one
+# that doesn't match is left out (it is still in the remarks).
+DROPDOWN_UDFS = {
+    "RC Ext Options": "RC_EXTENSION",  # RC Extension
+    "RC Location": "RC_LOCATION",  # RC Work Location
+    "RC Account Type": "RC_ACCOUNT_TYPE",  # RC Account Type
+    "RC Physical Handset": "RC_DESK_PHONE",  # RC Desk Phone (Yes/No)
 }
+# RC Outbound Caller ID: the choice, or for "Another 4-XXXX Number" the
+# number itself (the form's "RC Outbound ID Other").
+OUTBOUND_UDF = "RC_OUTBOUND_ID"
+OUTBOUND_OTHER_CHOICE = "another 4-xxxx number"
 
 # Longest SO description we send. PCR360 production has descriptions of
 # 500 characters, so this is well inside its limit.
@@ -172,22 +178,46 @@ def find_requestor(ticket: dict) -> int | None:
     return recid
 
 
-def form_udfs(ticket: dict) -> dict[str, str | int]:
-    """The form's answers as {UDF identifier: value}; empty answers left out."""
+def dropdown_choices() -> dict[str, dict[str, int]]:
+    """The RC dropdowns' choices from PCR360 (test), or {} if they can't be read."""
 
+    try:
+        return pcr360.test_udf_choices(list(DROPDOWN_UDFS.values()))
+    except pcr360.PCR360Error as exc:
+        logger.warning("Could not read the RC dropdown choices; dropdown UDFs left empty: %s", exc)
+        return {}
+
+
+def form_udfs(ticket: dict, choices: dict[str, dict[str, int]]) -> dict[str, str | int]:
+    """
+    The form's answers as {UDF identifier: value}: text as is, dropdowns as
+    the matching choice's list RECID. Empty or unmatched answers are left out.
+    """
+
+    answers = {
+        attr.get("Name"): (attr.get("ValueText") or "").strip()
+        for attr in ticket.get("Attributes") or []
+        if (attr.get("ValueText") or "").strip()
+    }
     values: dict[str, str | int] = {}
 
-    for attr in ticket.get("Attributes") or []:
-        name = attr.get("Name")
-        value = (attr.get("ValueText") or "").strip()
+    for name, identifier in TEXT_UDFS.items():
+        if name in answers:
+            values[identifier] = answers[name]
 
-        if not value:
+    for name, identifier in DROPDOWN_UDFS.items():
+        if name not in answers:
             continue
+        recid = choices.get(identifier, {}).get(answers[name].lower())
+        if recid is None:
+            logger.warning("Ticket %s: %r is not a choice of %s; left out", ticket.get("ID"), answers[name], identifier)
+        else:
+            values[identifier] = recid
 
-        if name in TEXT_UDFS:
-            values[TEXT_UDFS[name]] = value
-        elif name in CHECKBOX_UDFS and value.lower() in ("yes", "no"):
-            values[CHECKBOX_UDFS[name]] = 1 if value.lower() == "yes" else 0
+    outbound = answers.get("RC Outbound ID")
+    if outbound:
+        other = answers.get("RC Outbound ID Other")
+        values[OUTBOUND_UDF] = other if outbound.lower() == OUTBOUND_OTHER_CHOICE and other else outbound
 
     return values
 
@@ -255,7 +285,7 @@ def submit_ringcentral_request(ticket: dict) -> dict:
     description = sr_description(ticket)
     remarks = build_ringcentral_request_remarks(ticket)  # always has the requestor's name and email
     requestor = find_requestor(ticket)
-    udfs = form_udfs(ticket)
+    udfs = form_udfs(ticket, dropdown_choices())
 
     result = _create_order(description, remarks, requestor, udfs)
 
