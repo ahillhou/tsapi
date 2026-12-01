@@ -10,7 +10,7 @@ Runs in Docker on port 8000 behind the university VIP (VPN only).
 | `POST /tdx/webhook/access_request` | TDX PCR access form | Creates an Inquiry in PCR360 **production** |
 | `POST /tdx/webhook/project_intake` | TDX project intake form (production) | Creates a Project in PCR360 **production**, copies attachments |
 | `POST /tdx/webhook/test_project_intake` | TDX project intake form (sandbox) | Creates a Project in PCR360 test, copies attachments |
-| `POST /tdx/webhook` | TDX RingCentral request form (sandbox) | Creates a Service Request in PCR360 test with its SDC workflow and, when the requestor's email is a contact's Primary email, that contact as Requestor; then notes the SR number on the TDX ticket (private comment) and copies attachments |
+| `POST /tdx/webhook` | TDX RingCentral request form (sandbox) | Creates a Service Order in PCR360 test with its SDC workflow, the form's answers in the `RC_*` UDFs and, when the requestor's email is a contact's Primary email, that contact as Requestor; then notes the SO number on the TDX ticket (private comment) and copies attachments |
 | `POST /demo/dayoff` | RingCentral SMS workflow | Toggles a nurse's out-of-office call rule, texts back the result |
 | `POST /ringcentral/dnd` | RingCentral workflow | Turns Do Not Disturb on/off |
 | `POST /ringcentral/parking_event` | RingCentral SMS workflow (Parking staff) | Turns a Parking event message on/off on queue 46031 **production**, texts back the result |
@@ -114,13 +114,15 @@ resolve") and then `on`, and run `./deploy.sh`. Default `off`.
 
 ## Closing RingCentral requests once their Service Order is complete
 
-The RingCentral request form (sandbox TDX) makes a Service Request in PCR360
-**test** whose description ends in `(TDX <ticket id>)`. When staff convert it
-to a Service Order (PCR360 converts in place: SR-000100 becomes SO000100)
-and later mark that Service Order **Complete**,
+The form creates a Service Order directly (it made a Service Request before
+2026-12-01: PCR360's API drops UDFs on an SR and can't set them later).
+
+Its description ends in `(TDX <ticket id>)` (older requests were Service
+Requests converted in place, SR-000100 -> SO000100, and keep that too). When
+staff mark the Service Order **Complete**,
 `POST /jobs/ringcentral-requests/close` sets its **sandbox** TDX ticket to
 **Resolved** with a private comment, "Service Order SO... completed in
-PCR360 (test)". Converting alone closes nothing. It looks at Service Orders
+PCR360 (test)". It looks at Service Orders
 completed (Complete or Finalized) in the last `days` days (default 14).
 
 Same rules as the access requests above: dry run by default, closed tickets

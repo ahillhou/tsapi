@@ -49,9 +49,10 @@ def _processed(result: dict) -> dict:
 @router.post("/webhook")
 def ringcentral_request(payload: TDXWebhook, background: BackgroundTasks):
     """
-    RingCentral Request form -> PCR360 (test) Service Request with its SDC
-    workflow. TDX gets its answer as soon as the SR exists; the SR number is
-    then noted on the TDX ticket and the attachments are copied.
+    RingCentral Request form -> PCR360 (test) Service Order with its SDC
+    workflow, requestor and RC_* UDFs. TDX gets its answer as soon as the SO
+    exists; the SO number is then noted on the TDX ticket and the
+    attachments are copied.
     """
     result = submit_ringcentral_request(payload.data)
     response = _processed(result)

@@ -220,6 +220,21 @@ def _is_contact_lookup(call):
     return call["url"].endswith("/sql.json") and "CONTACTS_EMAILS" in call["json"]["sql"]
 
 
+# The sample ticket's form answers as PCR360 UDFs (see conftest.SAMPLE_TICKET).
+SAMPLE_UDFS = {
+    "udf_RC_EXT_REQUEST": "New",
+    "udf_RC_EXIST_EXT": "4-1234",
+    "udf_RC_ACCOUNT_TYPE": "Standard",
+    "udf_RC_LOCATION": "Campus",
+    "udf_RC_OUTBOUND_ID": "Main",
+    "udf_RC_QUEUE": 1,
+    "udf_RC_QUEUE_LIST": "Q1",
+    "udf_RC_DESK_PHONE": 1,
+    "udf_RC_DATA_PORT": "P12",
+    "udf_RC_DASH_COA": "COA1",
+}
+
+
 def _rc_calls(http):
     """PCR360 calls for a RingCentral request, minus the requestor lookup (tested on its own)."""
 
@@ -238,14 +253,15 @@ def test_ringcentral_request_creates_sr_then_uploads_attachments(client, http, t
     assert so["url"] == PCR_TEST_URL
     assert so["headers"] == PCR_HEADERS
     assert so["json"] == {
-        "type": "SR",
+        "type": "SO",
         "csr": 1,
         "description": "RingCentral New Request - Pat Doe (TDX 777)",
         "remarks": build_ringcentral_request_remarks(ticket),
+        **SAMPLE_UDFS,
     }
 
     # No department on the sample ticket -> SDC 8 (CSR Test); its steps are
-    # read with SQL and copied onto the SR (PCR360 ignores sdc on an SR).
+    # read with SQL and copied onto the SO (PCR360 doesn't apply them itself).
     assert lookup["url"] == PCR_TEST_SQL_URL
     assert lookup["headers"] == PCR_HEADERS
     assert lookup["json"] == {
@@ -336,7 +352,8 @@ def test_ringcentral_request_failure_body_returns_502(client, http, ticket):
     response = client.post("/tdx/webhook", json_body={"data": ticket})
 
     assert response.status_code == 502
-    assert len(_rc_calls(http)) == 1
+    # Tried with the UDFs, then without; nothing else (no workflow, no files).
+    assert [c["json"]["type"] for c in _rc_calls(http)] == ["SO", "SO"]
 
 
 def test_ringcentral_request_without_attachments_sends_no_files(client, http, ticket):
@@ -346,7 +363,7 @@ def test_ringcentral_request_without_attachments_sends_no_files(client, http, ti
 
     assert response.status_code == 200
     calls = _rc_calls(http)
-    assert [c["json"].get("type") for c in calls] == ["SR", None, "WORKFLOW"]
+    assert [c["json"].get("type") for c in calls] == ["SO", None, "WORKFLOW"]
     assert "files" not in calls[0]["json"]
 
 
@@ -365,7 +382,7 @@ def test_pcr_html_error_page_is_shortened_in_logs(client, http, ticket, caplog, 
     with caplog.at_level("INFO", logger="app.clients.pcr360"):
         client.post("/tdx/webhook", json_body={"data": ticket})
 
-    logged = [r.getMessage() for r in caplog.records if "SR status 500" in r.getMessage()]
+    logged = [r.getMessage() for r in caplog.records if "SO status 500" in r.getMessage()]
     assert logged and all(len(m) < 500 for m in logged)
 
 
@@ -415,7 +432,7 @@ def test_ringcentral_request_notes_the_sr_on_the_sandbox_tdx_ticket(client, http
     assert feed["url"] == "https://utk.teamdynamix.com/sbtdwebapi/api/2278/tickets/777/feed"
     assert feed["json"] == {
         "NewStatusID": 0,
-        "Comments": "PCR360 (test) Service Request SD-1 created. Added automatically by TS API.",
+        "Comments": "PCR360 (test) Service Order SD-1 created. Added automatically by TS API.",
         "IsPrivate": True,
         "IsRichHtml": False,
         "Notify": [],
@@ -452,7 +469,7 @@ def test_ringcentral_request_order_is_sr_workflow_comment_then_files(client, htt
 
     assert steps == [
         "requestor lookup",
-        "SR",
+        "SO",
         "SQL",
         "WORKFLOW",
         "TDX comment",
@@ -487,7 +504,7 @@ def test_attachment_that_cannot_be_downloaded_is_noted_and_the_rest_still_copied
 
     assert response.status_code == 200
     types = [c["json"].get("type") for c in _rc_calls(http)]
-    assert types == ["SR", None, "WORKFLOW", "REMARKS", "ATTACHMENT"]
+    assert types == ["SO", None, "WORKFLOW", "REMARKS", "ATTACHMENT"]
     [remark] = [c for c in _rc_calls(http) if c["json"].get("type") == "REMARKS"]
     assert remark["url"] == PCR_TEST_URL
     assert "a.pdf could not be copied from TDX ticket 777" in remark["json"]["remarks"]
@@ -651,7 +668,7 @@ def test_no_sdc_sent_when_unset(client, http, ticket, monkeypatch):
 
     client.post("/tdx/webhook", json_body={"data": ticket})
 
-    assert [c["json"].get("type") for c in _rc_calls(http)][:2] == ["SR", "ATTACHMENT"]
+    assert [c["json"].get("type") for c in _rc_calls(http)][:2] == ["SO", "ATTACHMENT"]
     assert not [c for c in _rc_calls(http) if c["url"].endswith("/sql.json")]
 
 
@@ -745,7 +762,9 @@ def test_sd_target(servicedesk, target):
 
 
 def _sr_creates(http):
-    return [c["json"] for c in http.pcr_calls() if c["json"].get("type") == "SR"]
+    """The SO create payloads (the form made SRs before 2026-12-01)."""
+
+    return [c["json"] for c in http.pcr_calls() if c["json"].get("type") == "SO"]
 
 
 def test_requestor_email_is_looked_up_in_pcr_test(client, http, ticket):
@@ -771,11 +790,12 @@ def test_matched_requestor_is_sent_on_the_sr(client, http, ticket):
     assert response.status_code == 200
     [sr] = _sr_creates(http)
     assert sr == {
-        "type": "SR",
+        "type": "SO",
         "csr": 1,
         "description": "RingCentral New Request - Pat Doe (TDX 777)",
         "remarks": build_ringcentral_request_remarks(ticket),
         "requestor": 514,
+        **SAMPLE_UDFS,
     }
     assert "Requestor Email: pat@example.edu" in sr["remarks"]
 
@@ -871,4 +891,80 @@ def test_sr_that_fails_without_requestor_is_still_a_502(client, http, ticket):
     response = client.post("/tdx/webhook", json_body={"data": ticket})
 
     assert response.status_code == 502
-    assert len(_sr_creates(http)) == 1  # no requestor matched, so no retry
+    first, second = _sr_creates(http)  # with the UDFs, then without
+    assert {k: v for k, v in first.items() if k.startswith("udf_")} == SAMPLE_UDFS
+    assert not [k for k in second if k.startswith("udf_")]
+
+
+# ---- Form answers -> RC_* UDFs on the Service Order ------------------------
+
+
+def test_form_udfs_map_every_answer(ticket):
+    assert {f"udf_{k}": v for k, v in ringcentral_request.form_udfs(ticket).items()} == SAMPLE_UDFS
+
+
+@pytest.mark.parametrize("answer, expected", [("Yes", 1), ("no", 0), (" YES ", 1), ("Maybe", None), ("", None)])
+def test_yes_no_answers_become_checkboxes(ticket, answer, expected):
+    ticket["Attributes"] = [{"Name": "RC Physical Handset", "ValueText": answer}]
+
+    assert ringcentral_request.form_udfs(ticket).get("RC_DESK_PHONE") == expected
+
+
+def test_empty_and_unknown_fields_are_left_out(ticket):
+    ticket["Attributes"] = [
+        {"Name": "RC Exist Ext", "ValueText": ""},
+        {"Name": "RC Address", "ValueText": None},
+        {"Name": "RC Location", "ValueText": "  Hybrid  "},
+        {"Name": "Something Else", "ValueText": "x"},
+    ]
+
+    assert ringcentral_request.form_udfs(ticket) == {"RC_LOCATION": "Hybrid"}
+
+
+def test_both_copies_of_the_form_fields_map_by_name(ticket):
+    # The sandbox has two attribute sets (158xxx and 159xxx) with the same names.
+    ticket["Attributes"] = [{"ID": 159979, "Name": "RC Ext Options", "ValueText": "Taking Over Someone Else's Number"}]
+
+    assert ringcentral_request.form_udfs(ticket) == {"RC_EXT_REQUEST": "Taking Over Someone Else's Number"}
+
+
+def test_refused_udfs_retry_without_them(client, http, ticket, monkeypatch):
+    def post(url, **kwargs):
+        response = http.post(url, **kwargs)
+        if any(k.startswith("udf_") for k in kwargs["json"]):
+            response.status_code = 400
+            response._json = {"status": "failure", "message": "bad UDF"}
+            response.text = str(response._json)
+        return response
+
+    monkeypatch.setattr(requests, "post", post)
+
+    response = client.post("/tdx/webhook", json_body={"data": ticket})
+
+    assert response.status_code == 200
+    first, second = _sr_creates(http)
+    assert "udf_RC_QUEUE" in first
+    assert second == {
+        "type": "SO",
+        "csr": 1,
+        "description": "RingCentral New Request - Pat Doe (TDX 777)",
+        "remarks": build_ringcentral_request_remarks(ticket),
+    }
+
+
+def test_retries_drop_requestor_then_udfs(client, http, ticket, monkeypatch):
+    http.contact_results = [{"CONTACTS_RECID": "514"}]
+
+    def post(url, **kwargs):
+        response = http.post(url, **kwargs)
+        if kwargs["json"].get("type") == "SO" and len(_sr_creates(http)) < 3:
+            response._json = {"status": "failure", "message": "nope"}
+        return response
+
+    monkeypatch.setattr(requests, "post", post)
+
+    response = client.post("/tdx/webhook", json_body={"data": ticket})
+
+    assert response.status_code == 200
+    tries = _sr_creates(http)
+    assert [("requestor" in t, "udf_RC_QUEUE" in t) for t in tries] == [(True, True), (False, True), (False, False)]

@@ -84,6 +84,8 @@ def create_service_order(
     remarks: str,
     sdc: int | None = None,
     files: list[dict] | None = None,
+    requestor: int | None = None,
+    udfs: dict[str, str | int] | None = None,
 ) -> dict:
     """
     Create a Service Order in PCR360 **test**.
@@ -94,6 +96,12 @@ def create_service_order(
 
     `files` (from encode_file) are attached as part of the create call,
     which the docs allow for any Service Desk item.
+
+    `requestor` is a CONTACTS RECID (an unknown one makes PCR360 refuse the
+    whole record). `udfs` maps UDF identifiers to values and is sent as flat
+    `udf_<IDENTIFIER>` keys; checkboxes take 1/0. UDFs can only be set this
+    way, on create: PCR360 drops them on an SR create and `type=UDFS`
+    updates store nothing (test, SO-000105 / SR-000104, 2026-12-01).
     """
 
     payload = {
@@ -105,6 +113,12 @@ def create_service_order(
 
     if sdc is not None:
         payload["sdc"] = sdc
+
+    if requestor is not None:
+        payload["requestor"] = requestor
+
+    for identifier, value in (udfs or {}).items():
+        payload[f"udf_{identifier}"] = value
 
     if files:
         payload["files"] = files

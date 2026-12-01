@@ -1,13 +1,13 @@
 """
 Close the TDX ticket when its RingCentral request's Service Order is complete.
 
-The RingCentral Request form (sandbox TDX) creates a Service Request in
-PCR360 **test** (ringcentral_request.py). Staff convert it to a Service
-Order when the work is approved: PCR360 converts in place, so SR-000100
-becomes SO000100 and keeps its description, which holds "(TDX <ticket id>)".
+The RingCentral Request form (sandbox TDX) creates a Service Order in
+PCR360 **test** (ringcentral_request.py) whose description ends in
+"(TDX <ticket id>)". (Before 2026-12-01 it made a Service Request that staff
+converted in place, SR-000100 -> SO000100, keeping the description; those
+are found the same way.)
 Once the Service Order is marked Complete (or later Finalized), this sets
-its **sandbox** TDX ticket to Resolved with a private comment. Converting
-alone closes nothing.
+its **sandbox** TDX ticket to Resolved with a private comment.
 
 Same safety rules as access_request_close: closed tickets are never
 touched, a ticket that was closed before and reopened is left for a person,

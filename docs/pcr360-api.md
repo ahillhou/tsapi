@@ -44,6 +44,12 @@ Note HTTP status may still be 200 for a "failure" body (unverified). Check `stat
 - Useful optional: `description`, `remarks`, `due_date`, `source`, `urgency`, `requestor`, `owner` + `owner_type` (`contact` or `department`), `assoc_proj`, `udf_*` fields.
 - `status` may be set to `complete` or `finalize`; finalizing needs `finalized_date` (mm/dd/yyyy) and bills from that date. Completing needs `owner`. Do not set these casually.
 
+### UDF values on create (SO only)
+- Send each UDF as a flat key `udf_<IDENTIFIER>` (identifier as in Admin > User Defined Fields, e.g. `udf_RC_ACCOUNT_TYPE`) on the **SO create**; checkboxes take `1`/`0`. Stored on SO-000105 / SO-000106 (test, 2026-12-01). PCR stores text in `VARCHAR_VALUE`, Textarea in `CLOB_VALUE`, Checkbox in `BOOL_VALUE` (the other columns of a row can hold leftovers; ignore them).
+- On an **SR create** the same keys are silently ignored (SR-000104), and `type=UDFS` (by `sd_number` or `sd_recid`, any case, `udf_<RECID>` too, with or without `Pcr-Html-Encoded`) answers `{"status":"success","servicedesk":[]}` and stores nothing, on SRs and SOs alike. So the RingCentral form now creates an SO. URL query-string writes fail with "The supplied SD Type is invalid".
+- UDFs associated with SD Type Service Order also show on Service Requests in the UI (there is no Service Request choice in the association list). Associations: `USER_DEFINED_FIELDS_ASSOC` (`UDF_RECID`, `ASSOC_TABLE`, `CRITERIA_COLUMN` `SD_TYPE`, `CRITERIA_VALUE` `sd-service-order`).
+- RingCentral form UDFs on test: RECIDs 88-99, `RC_EXT_REQUEST` ... `RC_DASH_COA` (map in `app/services/ringcentral_request.py`). Production needs the same 12 created.
+
 ### Requestor (SR)
 - `requestor` on an SR create is a `CONTACTS` RECID and fills `SERVICE_DESK.REQUESTOR_CONTACTS_RECID` (SR-000101, test, 2026-12-01).
 - An unknown RECID fails the whole create: HTTP 400, `{"status":"failure","message":"The service desk item was not created: ... must reference a valid record in table [Requestor Contacts]"}`. So the RingCentral form retries without it.
