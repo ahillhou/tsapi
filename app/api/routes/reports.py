@@ -9,6 +9,7 @@ from fastapi.concurrency import run_in_threadpool
 from app.clients.pcr360 import PCR360Error
 from app.clients.ringcentral.analytics import MAX_ANALYTICS_DAYS
 from app.clients.ringcentral.errors import RingCentralError
+from app.core import audit
 from app.core.security import require_reports_secret
 from app.services import number_audit, ringcentral_reports
 
@@ -143,3 +144,60 @@ async def phone_number_audit_summary():
         "ringcentral_numbers": audit["ringcentral_numbers"],
         "counts": number_audit.summarize(audit["rows"]),
     }
+
+
+# ---- audit logs (app/core/audit.py) -------------------------------------
+
+
+@router.get(
+    "/audit/{log}/months",
+    summary="Months that have an audit log",
+    responses={401: {"description": "Missing or wrong secret (use Authorize)"}},
+)
+async def audit_log_months(log: str):
+    """
+    Months with a CSV for this audit log, newest first, e.g. `nurse-dayoff`
+    (one row per day-off/back text).
+    """
+
+    return {"log": log, "months": audit.months(log)}
+
+
+@router.get(
+    "/audit/{log}",
+    summary="Download an audit log (CSV)",
+    response_class=Response,
+    responses={
+        200: {"content": {"text/csv": {}}, "description": "CSV file"},
+        400: {"description": "Bad log name or month"},
+        401: {"description": "Missing or wrong secret (use Authorize)"},
+        404: {"description": "No rows for that month"},
+    },
+)
+async def audit_log(
+    log: str,
+    month: str | None = Query(None, description="YYYY-MM; this month if left empty."),
+):
+    """
+    One month of an audit log as recorded, e.g. `nurse-dayoff`: every
+    day-off/back text, what it was read as, who it changed and the reply.
+
+    On this page: click **Authorize**, paste the reports secret, then
+    **Try it out** > **Execute** > **Download file**.
+    """
+
+    month = month or audit.now().strftime("%Y-%m")
+
+    try:
+        body = audit.read(log, month)
+    except ValueError:
+        raise HTTPException(status_code=400, detail="Log names are lower case; month is YYYY-MM") from None
+
+    if body is None:
+        raise HTTPException(status_code=404, detail=f"No {log} rows for {month}")
+
+    return Response(
+        content=body,
+        media_type="text/csv",
+        headers={"Content-Disposition": f'attachment; filename="{log}-{month}.csv"'},
+    )

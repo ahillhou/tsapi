@@ -50,6 +50,8 @@ typing-inspection==0.4.5
     # via
     #   fastapi
     #   pydantic
+tzdata==2026.6
+    # via voice-request
 urllib3==2.8.0
     # via requests
 uvicorn==0.54.0

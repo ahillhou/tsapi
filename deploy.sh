@@ -23,11 +23,16 @@ docker stop voicerequest 2>/dev/null || true
 echo "Removing old container..."
 docker rm voicerequest 2>/dev/null || true
 
+# CSV audit logs (app/core/audit.py) live on the host so they survive
+# redeploys. :Z lets the container write there under SELinux (RHEL).
+mkdir -p audit
+
 echo "Starting new container..."
 docker run -d \
     --restart unless-stopped \
     --name voicerequest \
     --env-file app/.env \
+    -v "$(pwd)/audit:/app/audit:Z" \
     -p 8000:8000 \
     voicerequest
 

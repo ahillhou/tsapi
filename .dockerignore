@@ -10,3 +10,6 @@ venv
 **/__pycache__
 **/*.pyc
 .pytest_cache
+
+# CSV audit logs (staff phone numbers); mounted at runtime by deploy.sh
+audit

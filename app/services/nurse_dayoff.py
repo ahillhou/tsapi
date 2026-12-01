@@ -24,6 +24,7 @@ from app.clients.ringcentral.interaction_rules import (
     update_interaction_rule,
 )
 from app.clients.ringcentral.sms import send_reply
+from app.core import audit
 
 logger = logging.getLogger(__name__)
 
@@ -74,25 +75,67 @@ def parse_command(message: str) -> dict | None:
     }
 
 
+
+
+# One row per text in the "nurse-dayoff" audit log (app/core/audit.py),
+# downloadable at /reports/audit/nurse-dayoff.
+AUDIT_LOG = "nurse-dayoff"
+AUDIT_COLUMNS = [
+    "sender",  # phone number the text came from
+    "message",  # the text as received
+    "command",  # what it was read as: DAYOFF, BACK or the rejected word
+    "typed_extension",  # extension number in the text (manager), if any
+    "extension_number",  # extension acted on
+    "extension_name",
+    "rule_was_enabled",  # day-off rule before the change
+    "rule_now_enabled",  # after (empty if nothing was changed)
+    "outcome",  # see OUTCOMES
+    "reply",  # text sent back
+    "reply_sent",  # yes / no
+    "error",  # what went wrong, for outcome "error"
+    "workflow_extension_id",  # the workflow's extension (41100), never acted on
+]
+# enabled / disabled: the rule was switched; the rest changed nothing.
+OUTCOMES = (
+    "enabled",
+    "disabled",
+    "invalid_command",
+    "phone_not_on_extension",
+    "extension_not_found",
+    "rule_not_found",
+    "error",
+)
+
+
 class NurseDayOffService:
 
     def __init__(self, platform):
         self.platform = platform
 
     def handle(self, sender: str, message: str) -> str:
-        """`sender` is the phone number the text came from."""
+        """`sender` is the phone number the text came from. Returns the reply."""
+
+        return self.run(sender, message)["reply"]
+
+    def run(self, sender: str, message: str) -> dict:
+        """Like handle(), but returns every detail for the audit log."""
+
+        details: dict = {}
+
+        def done(outcome: str, reply: str) -> dict:
+            return {**details, "outcome": outcome, "reply": reply}
 
         parsed = parse_command(message)
 
         if not parsed:
-            return "Invalid command."
+            return done("invalid_command", "Invalid command.")
 
         command = parsed["command"]
+        target_extension_number = parsed["target_extension"]
+        details.update(command=command, typed_extension=target_extension_number)
 
         if command not in COMMANDS:
-            return "Invalid command. Use DAYOFF or BACK."
-
-        target_extension_number = parsed["target_extension"]
+            return done("invalid_command", "Invalid command. Use DAYOFF or BACK.")
 
         if not target_extension_number:
             # Nurse texting about themselves: the extension that owns the
@@ -100,9 +143,10 @@ class NurseDayOffService:
             owner = get_extension_by_phone_number(self.platform, sender)
 
             if not owner:
-                return (
+                return done(
+                    "phone_not_on_extension",
                     f"{command} needs your extension: this phone isn't on a RingCentral "
-                    f"extension. Text {command} followed by your extension number."
+                    f"extension. Text {command} followed by your extension number.",
                 )
 
             extension = get_extension(self.platform, owner["id"])
@@ -111,37 +155,53 @@ class NurseDayOffService:
             extension = get_extension_by_number(self.platform, target_extension_number)
 
         if not extension:
-            return "Extension not found."
+            return done("extension_not_found", "Extension not found.")
+
+        details.update(
+            extension_number=extension.get("extensionNumber"),
+            extension_name=extension.get("name"),
+        )
 
         rule = find_dayoff_rule(self.platform, extension["id"])
 
         if not rule:
-            return f"Call rule not found for {extension['name']}."
+            return done("rule_not_found", f"Call rule not found for {extension['name']}.")
 
         enabled = command == "DAYOFF"
+        details["rule_was_enabled"] = rule.get("enabled")
 
         update_interaction_rule(self.platform, extension["id"], rule["id"], enabled)
+        details["rule_now_enabled"] = enabled
 
-        return (
-            f"Call rule {'enabled' if enabled else 'disabled'} "
-            f"for {extension['name']}."
+        return done(
+            "enabled" if enabled else "disabled",
+            f"Call rule {'enabled' if enabled else 'disabled'} for {extension['name']}.",
         )
 
 
 def handle_sms_command(extension_id: str, command: str, sender: str) -> str:
     """
-    Apply the command, then text the result back to the sender.
+    Apply the command, text the result back to the sender, and add a row to
+    the audit log (also when something fails).
 
     `extension_id` is the workflow's own extension (ext 41100); it is only
     logged, never acted on.
     """
 
-    platform = get_platform()
+    row = {"sender": sender, "message": command, "workflow_extension_id": extension_id}
 
-    result = NurseDayOffService(platform).handle(sender, command)
+    try:
+        platform = get_platform()
+        result = NurseDayOffService(platform).run(sender, command)
+    except Exception as exc:
+        row.update(outcome="error", reply_sent=False, error=f"{type(exc).__name__}: {exc}")
+        audit.record(AUDIT_LOG, AUDIT_COLUMNS, row)
+        raise
 
-    logger.info("Day-off %r from %s (workflow ext %s): %s", command, sender, extension_id, result)
+    logger.info("Day-off %r from %s (workflow ext %s): %s", command, sender, extension_id, result["reply"])
 
-    send_reply(platform, sender, result)
+    sent = send_reply(platform, sender, result["reply"])
 
-    return result
+    audit.record(AUDIT_LOG, AUDIT_COLUMNS, {**row, **result, "reply_sent": sent})
+
+    return result["reply"]

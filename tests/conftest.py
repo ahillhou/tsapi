@@ -316,6 +316,17 @@ def http(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def audit_dir(monkeypatch, tmp_path):
+    """Audit logs (app/core/audit.py) go to a temp folder, never the real one."""
+
+    folder = tmp_path / "audit"
+    monkeypatch.setenv("AUDIT_LOG_DIR", str(folder))
+    get_settings.cache_clear()
+    yield folder
+    get_settings.cache_clear()
+
+
+@pytest.fixture(autouse=True)
 def rc(monkeypatch):
     fake = FakePlatform()
     monkeypatch.setattr(rc_auth, "_platform", fake)
@@ -328,9 +339,10 @@ def rc(monkeypatch):
 
 
 class Response:
-    def __init__(self, status_code, body):
+    def __init__(self, status_code, body, headers=None):
         self.status_code = status_code
         self.body = body
+        self.headers = headers or {}
 
     def json(self):
         return json.loads(self.body)
@@ -392,9 +404,11 @@ class Client:
             # logging. The status is checked below.
             pass
 
-        status = next(m["status"] for m in messages if m["type"] == "http.response.start")
+        start = next(m for m in messages if m["type"] == "http.response.start")
+        status = start["status"]
+        response_headers = {k.decode().lower(): v.decode() for k, v in start.get("headers", [])}
         raw = b"".join(m.get("body", b"") for m in messages if m["type"] == "http.response.body")
-        return Response(status, raw)
+        return Response(status, raw, response_headers)
 
 
 @pytest.fixture

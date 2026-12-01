@@ -85,6 +85,27 @@ on their last 10 digits. Read-only on both systems; takes 1-3 minutes
 because RingCentral rate-limits its number list. Same reports secret and
 Swagger Authorize steps as above.
 
+## Audit logs (CSV)
+
+Some flows add one CSV row for everything they do, kept per month in
+`audit/<log>-<YYYY-MM>.csv` on the server (`tsapi/audit`, mounted into the
+container by `deploy.sh`, so it survives redeploys; never in git or the
+image, since rows hold staff phone numbers). Times are Eastern. Writing a
+row never fails the request; a failed write is logged instead.
+
+- `nurse-dayoff`: every text to `/demo/dayoff`: sender, the text, what it
+  was read as, the extension acted on, the rule before and after, the
+  outcome (`enabled`, `disabled`, `invalid_command`,
+  `phone_not_on_extension`, `extension_not_found`, `rule_not_found`,
+  `error`), the reply and whether it was sent.
+
+Download with the reports secret: `GET /reports/audit/nurse-dayoff`
+(this month, or `?month=2026-12`); `GET /reports/audit/nurse-dayoff/months`
+lists the months. On the server you can also just open the files.
+
+To log a new flow: `audit.record("<log>", COLUMNS, row)` from
+`app/core/audit.py`.
+
 ## Closing finished PCR access requests
 
 Staff finish a PCR access request (the `/tdx/webhook/access_request` inquiry
@@ -191,7 +212,8 @@ Parking event messages; empty = nobody),
 `ACCESS_REQUEST_AUTOCLOSE` (`off`, `dry_run` or `on`; resolves TDX tickets of
 finished PCR access requests every 15 minutes, default `off`),
 `RINGCENTRAL_REQUEST_AUTOCLOSE` (same values; resolves sandbox TDX tickets of
-RingCentral requests whose Service Order is complete, default `off`).
+RingCentral requests whose Service Order is complete, default `off`),
+`AUDIT_LOG_DIR` (CSV audit log folder, default `audit` next to `app`).
 On a Windows PC, use `TDX_USERNAME`/`TDX_PASSWORD`: Windows already sets
 `USERNAME` to your login, and it wins over `app/.env`.
 

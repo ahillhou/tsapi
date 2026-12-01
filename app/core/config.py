@@ -62,6 +62,10 @@ class Settings:
     access_request_autoclose: str
     ringcentral_request_autoclose: str
 
+    # Folder for the CSV audit logs (app/core/audit.py). deploy.sh mounts
+    # the host's tsapi/audit folder here.
+    audit_log_dir: str
+
     # Manual testing routes in app/api/routes/debug.py
     enable_debug_routes: bool
 
@@ -114,5 +118,6 @@ def get_settings() -> Settings:
         reports_secret=os.getenv("REPORTS_SECRET") or None,
         access_request_autoclose=_env_choice("ACCESS_REQUEST_AUTOCLOSE", ("off", "dry_run", "on")),
         ringcentral_request_autoclose=_env_choice("RINGCENTRAL_REQUEST_AUTOCLOSE", ("off", "dry_run", "on")),
+        audit_log_dir=os.getenv("AUDIT_LOG_DIR") or str(Path(__file__).resolve().parents[2] / "audit"),
         enable_debug_routes=_env_bool("ENABLE_DEBUG_ROUTES"),
     )
