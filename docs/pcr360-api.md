@@ -45,7 +45,7 @@ Note HTTP status may still be 200 for a "failure" body (unverified). Check `stat
 - `status` may be set to `complete` or `finalize`; finalizing needs `finalized_date` (mm/dd/yyyy) and bills from that date. Completing needs `owner`. Do not set these casually.
 
 ### SR -> SO conversion
-- Converting an SR to a Service Order in PCR360 changes the **same** `SERVICE_DESK` row: `SD_TYPE` goes from `sd-service-request` to `sd-service-order` and `SD_NUMBER` from `SR-000100` to `SO000100` (RECID, description, created date stay; test, 2026-11-30). No link table; find converted RingCentral requests by type + description (`CONVERTED_RINGCENTRAL_REQUESTS_SQL`).
+- Converting an SR to a Service Order in PCR360 changes the **same** `SERVICE_DESK` row: `SD_TYPE` goes from `sd-service-request` to `sd-service-order` and `SD_NUMBER` from `SR-000100` to `SO000100` (RECID, description, created date stay; test, 2026-11-30). No link table; find RingCentral requests by type + description. Completing an SO sets status `COMPLETE` and `COMPLETE_DATE`; `FINALIZED` keeps that date (`COMPLETED_RINGCENTRAL_ORDERS_SQL`).
 
 ### SR (Service Request) - used by `create_service_request` (RingCentral Request form via `/tdx/webhook`, PCR360 test)
 - NOT documented as a write type on the 2025.2 page, but `type=SR` with `csr`, `description`, `remarks` created SR-000073..76 on PCR360 test (2026-11-02). Numbers look like `SR-0000NN`.

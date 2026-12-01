@@ -112,15 +112,16 @@ To run it on its own every 15 minutes, set `ACCESS_REQUEST_AUTOCLOSE` in
 `app/.env` to `dry_run` (log only; check `docker logs` for "Dry run: would
 resolve") and then `on`, and run `./deploy.sh`. Default `off`.
 
-## Closing RingCentral requests once they are Service Orders
+## Closing RingCentral requests once their Service Order is complete
 
 The RingCentral request form (sandbox TDX) makes a Service Request in PCR360
 **test** whose description ends in `(TDX <ticket id>)`. When staff convert it
-to a Service Order (PCR360 converts in place: SR-000100 becomes SO000100),
+to a Service Order (PCR360 converts in place: SR-000100 becomes SO000100)
+and later mark that Service Order **Complete**,
 `POST /jobs/ringcentral-requests/close` sets its **sandbox** TDX ticket to
-**Resolved** with a private comment, "Converted to Service Order SO... in
-PCR360 (test)". It looks at requests created in the last `days` days
-(default 60); voided Service Orders are ignored.
+**Resolved** with a private comment, "Service Order SO... completed in
+PCR360 (test)". Converting alone closes nothing. It looks at Service Orders
+completed (Complete or Finalized) in the last `days` days (default 14).
 
 Same rules as the access requests above: dry run by default, closed tickets
 never touched, reopened tickets left for a person, PCR360 only read, TDX
@@ -188,7 +189,7 @@ Parking event messages; empty = nobody),
 `ACCESS_REQUEST_AUTOCLOSE` (`off`, `dry_run` or `on`; resolves TDX tickets of
 finished PCR access requests every 15 minutes, default `off`),
 `RINGCENTRAL_REQUEST_AUTOCLOSE` (same values; resolves sandbox TDX tickets of
-RingCentral requests converted to Service Orders, default `off`).
+RingCentral requests whose Service Order is complete, default `off`).
 On a Windows PC, use `TDX_USERNAME`/`TDX_PASSWORD`: Windows already sets
 `USERNAME` to your login, and it wins over `app/.env`.
 

@@ -57,7 +57,7 @@ async def close_access_requests(
 
 @router.post(
     "/ringcentral-requests/close",
-    summary="Resolve TDX tickets of RingCentral requests converted to Service Orders",
+    summary="Resolve TDX tickets of RingCentral requests whose Service Order is complete",
     responses={
         401: {"description": "Missing or wrong secret (use Authorize)"},
         502: {"description": "PCR360 query failed"},
@@ -69,19 +69,20 @@ async def close_ringcentral_requests(
         ringcentral_request_close.DEFAULT_DAYS,
         ge=1,
         le=365,
-        description="Requests created in the last this many days.",
+        description="Service Orders completed in the last this many days.",
     ),
     only: str | None = Query(None, description="Just this Service Order, e.g. SO000100."),
 ):
     """
-    Finds RingCentral form requests in PCR360 **test** that staff have
-    converted to a Service Order, and sets each one's **sandbox** TDX ticket
-    to Resolved with a private comment ("Converted to Service Order SO...").
+    Finds RingCentral form requests in PCR360 **test** whose Service Order
+    is marked Complete (or Finalized), and sets each one's **sandbox** TDX
+    ticket to Resolved with a private comment ("Service Order SO...
+    completed"). Converting the SR to an SO alone closes nothing.
     Closed or reopened tickets are left alone. PCR360 is only read.
     """
 
     try:
-        return await run_in_threadpool(ringcentral_request_close.close_converted, days, dry_run, only)
+        return await run_in_threadpool(ringcentral_request_close.close_completed, days, dry_run, only)
     except PCR360Error as exc:
         logger.error("RingCentral request close-out failed: %s", exc)
         raise HTTPException(status_code=502, detail=str(exc)) from None

@@ -257,27 +257,28 @@ def prod_completed_access_requests(since: str) -> list[dict]:
     return _sql_all(s.pcr_prod_host, s.pcr_prod_api_key, sql)
 
 
-# RingCentral form SRs that staff have converted to a Service Order. PCR360
-# converts in place: the same SERVICE_DESK row becomes sd-service-order and
-# SR-000100 becomes SO000100 (test, 2026-11-30); the description, which holds
-# "(TDX <ticket id>)", stays. Voided SOs are left out.
-CONVERTED_RINGCENTRAL_REQUESTS_SQL = (
-    "SELECT SD.SD_NUMBER, SD.DESCRIPTION, SD.MODIFIED_DATE FROM SERVICE_DESK SD "
+# RingCentral form requests whose Service Order is complete. Staff convert
+# the SR to an SO in place (the same SERVICE_DESK row becomes
+# sd-service-order and SR-000100 becomes SO000100; test, 2026-11-30), keeping
+# the description, which holds "(TDX <ticket id>)". Completing the SO sets
+# status COMPLETE and COMPLETE_DATE; FINALIZED (after billing) keeps the date.
+COMPLETED_RINGCENTRAL_ORDERS_SQL = (
+    "SELECT SD.SD_NUMBER, SD.DESCRIPTION, SD.COMPLETE_DATE FROM SERVICE_DESK SD "
     "JOIN LISTS L ON L.RECID = SD.SD_STATUS_LISTS_RECID "
     "WHERE SD.SD_TYPE = 'sd-service-order' AND SD.DESCRIPTION LIKE 'RingCentral New Request%(TDX %)' "
-    "AND L.CODE <> 'VOID' AND SD.CREATED_DATE >= '{since}' ORDER BY SD.RECID"
+    "AND L.CODE IN ('COMPLETE', 'FINALIZED') AND SD.COMPLETE_DATE >= '{since}' ORDER BY SD.RECID"
 )
 
 
-def test_converted_ringcentral_requests(since: str) -> list[dict]:
+def test_completed_ringcentral_orders(since: str) -> list[dict]:
     """
-    RingCentral form requests in PCR360 **test**, created since `since`, that
-    are now Service Orders (not voided): [{"SD_NUMBER", "DESCRIPTION",
-    "MODIFIED_DATE"}, ...]. Read-only (sql.json).
+    RingCentral form requests in PCR360 **test** whose Service Order was
+    completed since `since` (status Complete or Finalized): [{"SD_NUMBER",
+    "DESCRIPTION", "COMPLETE_DATE"}, ...]. Read-only (sql.json).
     """
 
     s = get_settings()
-    sql = CONVERTED_RINGCENTRAL_REQUESTS_SQL.format(since=since)
+    sql = COMPLETED_RINGCENTRAL_ORDERS_SQL.format(since=since)
     return _sql_all(s.pcr_test_host, s.pcr_test_api_key, sql)
 
 

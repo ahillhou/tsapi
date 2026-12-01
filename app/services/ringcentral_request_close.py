@@ -1,16 +1,17 @@
 """
-Close the TDX ticket when its RingCentral request becomes a Service Order.
+Close the TDX ticket when its RingCentral request's Service Order is complete.
 
 The RingCentral Request form (sandbox TDX) creates a Service Request in
 PCR360 **test** (ringcentral_request.py). Staff convert it to a Service
 Order when the work is approved: PCR360 converts in place, so SR-000100
 becomes SO000100 and keeps its description, which holds "(TDX <ticket id>)".
-This finds those Service Orders (read-only) and sets each one's **sandbox**
-TDX ticket to Resolved with a private comment.
+Once the Service Order is marked Complete (or later Finalized), this sets
+its **sandbox** TDX ticket to Resolved with a private comment. Converting
+alone closes nothing.
 
 Same safety rules as access_request_close: closed tickets are never
 touched, a ticket that was closed before and reopened is left for a person,
-voided Service Orders are ignored, and PCR360 is never written to.
+and PCR360 is never written to.
 """
 
 import asyncio
@@ -31,7 +32,7 @@ logger = logging.getLogger(__name__)
 # on the sandbox, 2026-11-30).
 RESOLVED_STATUS_ID = 98857
 
-DEFAULT_DAYS = 60
+DEFAULT_DAYS = 14
 
 # Tickets seen closed or found reopened since the app started; not read again.
 _known_closed: set[int] = set()
@@ -50,13 +51,13 @@ def ticket_id(description: str | None) -> int | None:
 
 
 def comment(so_number: str) -> str:
-    return f"Converted to Service Order {so_number} in PCR360 (test). Closed automatically by TS API."
+    return f"Service Order {so_number} completed in PCR360 (test). Closed automatically by TS API."
 
 
-def close_converted(days: int = DEFAULT_DAYS, dry_run: bool = True, only: str | None = None) -> dict:
+def close_completed(days: int = DEFAULT_DAYS, dry_run: bool = True, only: str | None = None) -> dict:
     """
-    Resolve the sandbox TDX tickets of RingCentral requests created in the
-    last `days` days that are now Service Orders. With dry_run, nothing in
+    Resolve the sandbox TDX tickets of RingCentral requests whose Service
+    Order was completed in the last `days` days. With dry_run, nothing in
     TDX changes. `only` limits it to one Service Order number.
 
     Raises PCR360Error if the PCR360 query fails; a failure on one ticket is
@@ -66,7 +67,7 @@ def close_converted(days: int = DEFAULT_DAYS, dry_run: bool = True, only: str | 
     since = (datetime.now() - timedelta(days=days)).strftime("%Y-%m-%d %H:%M:%S")
 
     with _lock:
-        orders = pcr360.test_converted_ringcentral_requests(since)
+        orders = pcr360.test_completed_ringcentral_orders(since)
 
         if only:
             orders = [o for o in orders if o["SD_NUMBER"] == only.strip().upper()]
@@ -79,7 +80,7 @@ def close_converted(days: int = DEFAULT_DAYS, dry_run: bool = True, only: str | 
         counts[result["action"]] = counts.get(result["action"], 0) + 1
 
     logger.info(
-        "RingCentral request close-out (%s, created since %s): %s",
+        "RingCentral request close-out (%s, completed since %s): %s",
         "dry run" if dry_run else "live",
         since,
         counts or "nothing to do",
@@ -101,7 +102,7 @@ def _closed_names(run: dict, app_id: int) -> set[str]:
 def _close_one(order: dict, dry_run: bool, run: dict) -> dict:
     so_number = order["SD_NUMBER"]
     tid = ticket_id(order.get("DESCRIPTION"))
-    result = {"service_order": so_number, "ticket": tid}
+    result = {"service_order": so_number, "completed": order.get("COMPLETE_DATE"), "ticket": tid}
 
     if tid is None:
         return {**result, "action": "no ticket number"}
@@ -152,7 +153,7 @@ def _close_one(order: dict, dry_run: bool, run: dict) -> dict:
         return {**result, "action": "error", "error": f"update failed: {_why(exc)}"}
 
     _known_closed.add(tid)
-    logger.info("Resolved sandbox TDX ticket %s (%s is a Service Order in PCR360)", tid, so_number)
+    logger.info("Resolved sandbox TDX ticket %s (%s completed in PCR360)", tid, so_number)
     return {**result, "action": "resolved"}
 
 
@@ -160,7 +161,7 @@ INTERVAL_SECONDS = 15 * 60
 
 
 async def run_forever() -> None:
-    """The timer: run close_converted every INTERVAL_SECONDS. Never raises."""
+    """The timer: run close_completed every INTERVAL_SECONDS. Never raises."""
 
     mode = get_settings().ringcentral_request_autoclose
     logger.info("RingCentral request close-out timer started (%s, every %d min)", mode, INTERVAL_SECONDS // 60)
@@ -169,6 +170,6 @@ async def run_forever() -> None:
         await asyncio.sleep(INTERVAL_SECONDS)
 
         try:
-            await run_in_threadpool(close_converted, DEFAULT_DAYS, mode != "on")
+            await run_in_threadpool(close_completed, DEFAULT_DAYS, mode != "on")
         except Exception as exc:
             logger.error("RingCentral request close-out run failed: %s", exc)

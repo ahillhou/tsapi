@@ -1,11 +1,11 @@
-"""Resolve sandbox TDX tickets of RingCentral requests converted to Service Orders."""
+"""Resolve sandbox TDX tickets of RingCentral requests whose Service Order is complete."""
 
 import pytest
 import requests
 
 from app.core.config import get_settings
 from app.services import access_request_close, ringcentral_request_close
-from app.services.ringcentral_request_close import close_converted, ticket_id
+from app.services.ringcentral_request_close import close_completed, ticket_id
 from tests.conftest import TDX_BASE, FakeResponse
 
 TEST_SQL_URL = "https://pcr360-test.utk.pcr-360.com/api/KEY-TEST/sql.json"
@@ -17,7 +17,7 @@ def _order(so, tid):
     return {
         "SD_NUMBER": so,
         "DESCRIPTION": f"RingCentral New Request - Pat Doe, Member (TDX {tid})",
-        "MODIFIED_DATE": "2026-11-30 14:25:16",
+        "COMPLETE_DATE": "2026-12-01 09:30:00",
     }
 
 
@@ -40,7 +40,7 @@ def waits(monkeypatch):
 
 @pytest.fixture
 def pcr(http):
-    """Two converted RingCentral requests whose sandbox tickets are still open."""
+    """Two completed RingCentral Service Orders whose sandbox tickets are still open."""
 
     http.sql_results = [_order("SO000100", 24614819), _order("SO000101", 24614820)]
     http.sandbox_tickets = {24614819: _ticket(24614819), 24614820: _ticket(24614820, 2, "Open")}
@@ -59,7 +59,7 @@ def _ticket_reads(http):
 
 
 def test_live_run_resolves_each_ticket_in_the_sandbox_with_exact_payload(pcr):
-    result = close_converted(dry_run=False)
+    result = close_completed(dry_run=False)
 
     assert [c["url"] for c in _feed_posts(pcr)] == [
         f"{TDX_BASE}/api/2278/tickets/24614819/feed",
@@ -67,7 +67,7 @@ def test_live_run_resolves_each_ticket_in_the_sandbox_with_exact_payload(pcr):
     ]
     assert _feed_posts(pcr)[0]["json"] == {
         "NewStatusID": 98857,
-        "Comments": "Converted to Service Order SO000100 in PCR360 (test). Closed automatically by TS API.",
+        "Comments": "Service Order SO000100 completed in PCR360 (test). Closed automatically by TS API.",
         "IsPrivate": True,
         "IsRichHtml": False,
         "Notify": [],
@@ -75,6 +75,7 @@ def test_live_run_resolves_each_ticket_in_the_sandbox_with_exact_payload(pcr):
     assert result["counts"] == {"resolved": 2}
     assert result["results"][0] == {
         "service_order": "SO000100",
+        "completed": "2026-12-01 09:30:00",
         "ticket": 24614819,
         "ticket_status": "New",
         "action": "resolved",
@@ -82,19 +83,20 @@ def test_live_run_resolves_each_ticket_in_the_sandbox_with_exact_payload(pcr):
 
 
 def test_reads_pcr_test_only_and_never_production(pcr):
-    close_converted(dry_run=False)
+    close_completed(dry_run=False)
 
     [query] = [c for c in pcr.calls if "pcr-360.com" in c["url"]]  # one read, no writes
     assert query["url"] == TEST_SQL_URL
     sql = query["json"]["sql"]
     assert "SD.SD_TYPE = 'sd-service-order'" in sql
     assert "LIKE 'RingCentral New Request%(TDX %)'" in sql
-    assert "L.CODE <> 'VOID'" in sql
+    assert "L.CODE IN ('COMPLETE', 'FINALIZED')" in sql
+    assert "SD.COMPLETE_DATE >= '" in sql
     assert not [c for c in pcr.calls if "/tdwebapi/" in c["url"]]
 
 
 def test_dry_run_is_the_default_and_changes_nothing(pcr):
-    result = close_converted()
+    result = close_completed()
 
     assert result["dry_run"] is True
     assert result["counts"] == {"would resolve": 2}
@@ -102,7 +104,7 @@ def test_dry_run_is_the_default_and_changes_nothing(pcr):
 
 
 def test_calls_are_paced(pcr, waits):
-    close_converted(dry_run=False)
+    close_completed(dry_run=False)
 
     # 2 ticket reads, 1 statuses read, 2 feed reads, 2 updates
     assert waits == [access_request_close.PAUSE_SECONDS] * 7
@@ -114,10 +116,10 @@ def test_calls_are_paced(pcr, waits):
 def test_closed_ticket_is_left_alone_and_not_read_again(pcr):
     pcr.sandbox_tickets[24614819] = _ticket(24614819, 3, "Resolved")
 
-    assert close_converted(dry_run=False)["counts"] == {"already closed": 1, "resolved": 1}
+    assert close_completed(dry_run=False)["counts"] == {"already closed": 1, "resolved": 1}
 
     reads = len(_ticket_reads(pcr))
-    assert close_converted(dry_run=False)["counts"] == {"already closed": 2}
+    assert close_completed(dry_run=False)["counts"] == {"already closed": 2}
     assert len(_ticket_reads(pcr)) == reads  # both now known closed
     assert len(_feed_posts(pcr)) == 1
 
@@ -128,7 +130,7 @@ def test_reopened_ticket_is_left_open(pcr):
         {"Body": 'Changed Status from "<b>New</b>" to "<b>Resolved</b>".'},
     ]
 
-    result = close_converted(dry_run=False)
+    result = close_completed(dry_run=False)
 
     assert result["counts"] == {"resolved": 1, "reopened, left open": 1}
     assert [c["url"] for c in _feed_posts(pcr)] == [f"{TDX_BASE}/api/2278/tickets/24614819/feed"]
@@ -144,7 +146,7 @@ def test_one_bad_ticket_does_not_stop_the_rest(pcr, monkeypatch):
 
     monkeypatch.setattr(requests, "get", get)
 
-    result = close_converted(dry_run=False)
+    result = close_completed(dry_run=False)
 
     assert result["results"][0]["action"] == "error"
     assert result["results"][0]["error"] == "read failed: HTTPError 403"
@@ -152,16 +154,16 @@ def test_one_bad_ticket_does_not_stop_the_rest(pcr, monkeypatch):
 
 
 def test_only_limits_to_one_service_order(pcr):
-    result = close_converted(dry_run=False, only=" so000101 ")
+    result = close_completed(dry_run=False, only=" so000101 ")
 
     assert [r["service_order"] for r in result["results"]] == ["SO000101"]
     assert result["counts"] == {"resolved": 1}
 
 
 def test_order_without_ticket_number_is_skipped(pcr):
-    pcr.sql_results = [{"SD_NUMBER": "SO000102", "DESCRIPTION": "RingCentral New Request", "MODIFIED_DATE": None}]
+    pcr.sql_results = [{"SD_NUMBER": "SO000102", "DESCRIPTION": "RingCentral New Request", "COMPLETE_DATE": None}]
 
-    assert close_converted(dry_run=False)["counts"] == {"no ticket number": 1}
+    assert close_completed(dry_run=False)["counts"] == {"no ticket number": 1}
     assert _feed_posts(pcr) == []
 
 
