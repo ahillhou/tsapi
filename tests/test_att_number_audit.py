@@ -9,7 +9,7 @@ from test_number_audit import NumbersPlatform, _pcr, _rc
 from app.clients.ringcentral import auth as rc_auth
 from app.clients.ringcentral import phone_numbers
 from app.services import att_number_audit as att
-from app.services import spreadsheet
+from app.services import ringcentral_reports, spreadsheet
 
 PATH = "/reports/number-audit/att"
 SECRET = {"X-Webhook-Secret": "report-secret"}
@@ -156,7 +156,7 @@ def test_every_att_number_gets_a_category():
 def test_summary_lists_every_category():
     rows = att.build_att_audit(["8650000007"], [])
 
-    assert att.summarize(rows) == {**{c: 0 for c in att.CATEGORIES}, att.NEITHER: 1}
+    assert att.summarize(rows) == {**{c: 0 for c in att.CATEGORIES if c != att.NOT_ON_ATT}, att.NEITHER: 1}
 
 
 # ---- routes ------------------------------------------------------------------
@@ -167,17 +167,27 @@ def report_client(make_client):
     return make_client(REPORTS_SECRET="report-secret")
 
 
+ACTIVITY = {"41000": {"name": "Idle Person", "department": "OIT", "calls": 0}}
+
+
 @pytest.fixture
 def numbers(monkeypatch):
     platform = NumbersPlatform([[_rc("+18650000001", ext="41000")]])
     monkeypatch.setattr(rc_auth, "_platform", platform)
     monkeypatch.setattr(phone_numbers.time, "sleep", lambda s: None)
+    platform.activity_days = []
+
+    def user_activity(days):
+        platform.activity_days.append(days)
+        return ACTIVITY
+
+    monkeypatch.setattr(ringcentral_reports, "user_activity", user_activity)
     return platform
 
 
-def _upload(client, path, filename, content, **headers):
+def _upload(client, path, filename, content, query="", **headers):
     body, content_type = multipart(filename, content)
-    return client.post(path, content=body, headers={**content_type, **headers})
+    return client.post(path, content=body, headers={**content_type, **headers}, query=query)
 
 
 def test_route_returns_a_csv_row_per_att_number(report_client, http, numbers):
@@ -191,17 +201,55 @@ def test_route_returns_a_csv_row_per_att_number(report_client, http, numbers):
     assert response.headers["content-disposition"].startswith('attachment; filename="att-number-audit-')
     lines = response.body.decode().split("\r\n")
     assert lines[0] == (
-        "Category,Number,Comparison,PCR360 Status,PCR360 Pool,"
-        "RingCentral Type,RingCentral Status,RingCentral Extension"
+        "Category,Number,AT&T,Comparison,PCR360 Status,PCR360 Pool,"
+        "RingCentral Type,RingCentral Status,RingCentral Extension,"
+        "RingCentral User,RingCentral Department,RingCentral Calls (180 days)"
     )
     assert lines[1:] == [
-        "In RingCentral (moved; AT&T still lists it),865-000-0001,"
-        '"PCR360 Active, RingCentral assigned",ACTIVE,ADMIN,DirectNumber,Normal,41000',
-        '"Not in RingCentral, PCR360 Available",865-000-0002,'
-        '"PCR360 Available, not in RingCentral",AVAILABLE,ADMIN,,,',
-        'Not in RingCentral or PCR360,865-000-0003,"Not in PCR360, not in RingCentral",,,,,',
+        "In RingCentral (moved; AT&T still lists it),865-000-0001,On AT&T list,"
+        '"PCR360 Active, RingCentral assigned",ACTIVE,ADMIN,DirectNumber,Normal,41000,Idle Person,OIT,0',
+        '"Not in RingCentral, PCR360 Available",865-000-0002,On AT&T list,'
+        '"PCR360 Available, not in RingCentral",AVAILABLE,ADMIN,,,,,,',
+        'Not in RingCentral or PCR360,865-000-0003,On AT&T list,"Not in PCR360, not in RingCentral",,,,,,,,',
         "",
     ]
+    assert numbers.activity_days == [180]
+
+
+def test_all_numbers_adds_what_att_doesnt_list(report_client, http, numbers):
+    http.sql_results = [_pcr("8650000001", "ACTIVE"), _pcr("8650000009", "INACTIVE")]
+    numbers.pages[0].append(_rc("+18650000008", "CompanyNumber"))
+    report = b"Public TN\r\n8650000001\r\n"
+
+    response = _upload(report_client, PATH, "att.csv", report, query="all_numbers=true", **SECRET)
+
+    assert 'filename="att-number-audit-all-' in response.headers["content-disposition"]
+    rows = [line.split(",")[:3] for line in response.body.decode().split("\r\n")[1:-1]]
+    assert [r[:2] for r in rows] == [
+        ["In RingCentral (moved; AT&T still lists it)", "865-000-0001"],
+        ["Not on AT&T list", "865-000-0008"],
+        ["Not on AT&T list", "865-000-0009"],
+    ]
+    assert [r[2] for r in rows] == ["On AT&T list", "Not on AT&T list", "Not on AT&T list"]
+
+
+def test_without_all_numbers_only_att_numbers_are_listed(report_client, http, numbers):
+    http.sql_results = [_pcr("8650000009", "INACTIVE")]
+
+    response = _upload(report_client, PATH, "att.csv", b"Public TN\r\n8650000001\r\n", **SECRET)
+
+    assert [line.split(",")[1] for line in response.body.decode().split("\r\n")[1:-1]] == ["865-000-0001"]
+
+
+def test_summary_counts_not_on_att_only_when_asked(report_client, http, numbers):
+    http.sql_results = [_pcr("8650000009", "INACTIVE")]
+    report = b"Public TN\r\n8650000001\r\n"
+
+    plain = _upload(report_client, PATH + "/summary", "att.csv", report, **SECRET).json()
+    full = _upload(report_client, PATH + "/summary", "att.csv", report, query="all_numbers=true", **SECRET).json()
+
+    assert att.NOT_ON_ATT not in plain["counts"]
+    assert full["counts"][att.NOT_ON_ATT] == 1
 
 
 def test_summary_route(report_client, http, numbers):
@@ -247,3 +295,53 @@ def test_pcr_failure_is_502(report_client, http, numbers):
 
     assert response.status_code == 502
     assert "KEY-PROD" not in response.body.decode()
+
+
+def test_call_days_sets_the_window_and_zero_leaves_activity_out(report_client, http, numbers):
+    report = CSV_REPORT
+
+    thirty = _upload(report_client, PATH, "att.csv", report, query="call_days=30", **SECRET)
+    none = _upload(report_client, PATH, "att.csv", report, query="call_days=0", **SECRET)
+
+    assert thirty.body.decode().splitlines()[0].endswith(",RingCentral Calls (30 days)")
+    assert none.body.decode().splitlines()[0].endswith(",RingCentral Extension")
+    assert numbers.activity_days == [30]
+
+
+@pytest.mark.parametrize("days", ["-1", "185"])
+def test_call_days_out_of_range_is_422(report_client, http, numbers, days):
+    response = _upload(report_client, PATH, "att.csv", CSV_REPORT, query=f"call_days={days}", **SECRET)
+
+    assert response.status_code == 422
+
+
+CSV_REPORT = b"Public TN\r\n8650000001\r\n"
+
+
+def test_activity_only_fills_user_extensions():
+    rows = [
+        {"RingCentral Extension": "41000"},
+        {"RingCentral Extension": "46031"},  # a queue: not a user
+        {"RingCentral Extension": ""},
+    ]
+
+    att.add_activity(rows, {"41000": {"name": "A", "department": "D", "calls": 7}}, 90)
+
+    assert [(r["RingCentral User"], r["RingCentral Calls (90 days)"]) for r in rows] == [("A", 7), ("", ""), ("", "")]
+
+
+def test_user_activity_reads_users_and_call_counts(monkeypatch):
+    from datetime import datetime, timezone
+
+    from test_reports import ReportPlatform
+
+    platform = ReportPlatform()
+    monkeypatch.setattr(rc_auth, "_platform", platform)
+
+    activity = ringcentral_reports.user_activity(30, now=datetime(2026, 11, 12, tzinfo=timezone.utc))
+
+    assert activity["1001"] == {"name": "Busy Person", "department": "OIT", "calls": 12}
+    assert activity["1002"]["calls"] == 0
+    assert activity["1004"]["calls"] == 0  # missing from analytics = no calls
+    [post] = [c for c in platform.calls if c[0] == "POST"][:1]
+    assert post[2]["timeSettings"]["timeRange"]["timeFrom"].startswith("2026-10-13")

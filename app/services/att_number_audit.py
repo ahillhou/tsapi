@@ -16,15 +16,22 @@ paperwork). Each AT&T number gets a Category:
     Not in RingCentral, PCR360 Available      spare numbers nothing uses
     Not in RingCentral or PCR360              nobody tracks it
 
-plus the phone number audit's own PCR360-vs-RingCentral columns, so e.g.
-a moved number that PCR360 still calls Available stands out.
-Read-only on every system; the uploaded file is not kept.
+plus an "AT&T" column and the phone number audit's own PCR360-vs-RingCentral
+columns, so e.g. a moved number that PCR360 still calls Available stands
+out. With all_numbers, every other RingCentral/PCR360 number is added as
+"Not on AT&T list": the phone number audit and the AT&T list in one sheet.
+
+With call_days, numbers on a RingCentral user extension also get that
+user's name, department and call count over the last call_days days (the
+data behind /reports/ringcentral/unused-licenses), so licensed numbers
+nobody uses show as 0 calls. Read-only on every system; the uploaded file
+is not kept.
 """
 
 import logging
 import re
 
-from app.services import number_audit
+from app.services import number_audit, ringcentral_reports
 from app.services.number_audit import ten_digits
 
 logger = logging.getLogger(__name__)
@@ -39,9 +46,40 @@ NOT_IN_RC = {
     "AVAILABLE": "Not in RingCentral, PCR360 Available",
 }
 NEITHER = "Not in RingCentral or PCR360"
-CATEGORIES = [IN_RC, *NOT_IN_RC.values(), NEITHER]
+# With all_numbers: RingCentral/PCR360 numbers AT&T doesn't list.
+NOT_ON_ATT = "Not on AT&T list"
+CATEGORIES = [IN_RC, *NOT_IN_RC.values(), NEITHER, NOT_ON_ATT]
 
-COLUMNS = ["Category", "Number", *[c for c in number_audit.COLUMNS if c != "Number"]]
+ON_ATT_LIST = "On AT&T list"
+COLUMNS = ["Category", "Number", "AT&T", *[c for c in number_audit.COLUMNS if c != "Number"]]
+USER_COLUMN = "RingCentral User"
+DEPARTMENT_COLUMN = "RingCentral Department"
+
+
+def calls_column(call_days: int) -> str:
+    return f"RingCentral Calls ({call_days} days)"
+
+
+def columns(call_days: int = 0) -> list[str]:
+    """The CSV columns; the user activity ones only when call_days is set."""
+
+    if not call_days:
+        return COLUMNS
+    return [*COLUMNS, USER_COLUMN, DEPARTMENT_COLUMN, calls_column(call_days)]
+
+
+def add_activity(rows: list[dict], activity: dict[str, dict], call_days: int) -> None:
+    """
+    Fill the user columns from {extension number: {"name", "department",
+    "calls"}} for rows on a RingCentral user extension; others (no extension,
+    queues, auto-receptionists...) stay empty. Pure.
+    """
+
+    for row in rows:
+        user = activity.get(str(row.get("RingCentral Extension") or ""))
+        row[USER_COLUMN] = user["name"] if user else ""
+        row[DEPARTMENT_COLUMN] = user["department"] if user else ""
+        row[calls_column(call_days)] = user["calls"] if user else ""
 
 
 def att_numbers(rows: list[list[str]]) -> tuple[list[str], int]:
@@ -82,8 +120,12 @@ def category(audit_row: dict | None) -> str:
     return NOT_IN_RC.get(audit_row["PCR360 Status"], f"Not in RingCentral, PCR360 {audit_row['PCR360 Status']}")
 
 
-def build_att_audit(att: list[str], audit_rows: list[dict]) -> list[dict]:
-    """One row per AT&T number, sorted by category then number. Pure."""
+def build_att_audit(att: list[str], audit_rows: list[dict], all_numbers: bool = False) -> list[dict]:
+    """
+    One row per AT&T number, sorted by category then number. With
+    `all_numbers`, also every RingCentral/PCR360 number AT&T doesn't list
+    (the phone number audit, matches included), last. Pure.
+    """
 
     by_number = {re.sub(r"\D", "", r["Number"]): r for r in audit_rows}
     rows = []
@@ -97,7 +139,17 @@ def build_att_audit(att: list[str], audit_rows: list[dict]) -> list[dict]:
             row["Comparison"] = number_audit.label(None, None)
             row["Number"] = f"{number[:3]}-{number[3:6]}-{number[6:]}"
         row["Category"] = category(found)
+        row["AT&T"] = ON_ATT_LIST
         rows.append(row)
+
+    if all_numbers:
+        listed = set(att)
+        for number, found in by_number.items():
+            if number not in listed:
+                row = {c: found.get(c, "") for c in COLUMNS}
+                row["Category"] = NOT_ON_ATT
+                row["AT&T"] = NOT_ON_ATT
+                rows.append(row)
 
     order = {c: i for i, c in enumerate(CATEGORIES)}
     rows.sort(key=lambda r: (order.get(r["Category"], len(order)), r["Number"]))
@@ -105,21 +157,26 @@ def build_att_audit(att: list[str], audit_rows: list[dict]) -> list[dict]:
 
 
 def summarize(rows: list[dict]) -> dict[str, int]:
-    counts = {c: 0 for c in CATEGORIES}
+    """Category -> count, every AT&T category listed (NOT_ON_ATT only if present)."""
+
+    counts = {c: 0 for c in CATEGORIES if c != NOT_ON_ATT}
     for row in rows:
         counts[row["Category"]] = counts.get(row["Category"], 0) + 1
     return counts
 
 
-def run_att_audit(rows: list[list[str]]) -> dict:
+def run_att_audit(rows: list[list[str]], all_numbers: bool = False, call_days: int = 0) -> dict:
     """
     Compare the uploaded report with RingCentral and PCR360 (read-only).
-    Returns {"att_numbers", "unreadable", "rows"}.
+    Returns {"att_numbers", "unreadable", "rows", "columns"}.
     """
 
     att, unreadable = att_numbers(rows)
     audit = number_audit.run_audit()
-    result = build_att_audit(att, audit["rows"])
+    result = build_att_audit(att, audit["rows"], all_numbers)
+
+    if call_days:
+        add_activity(result, ringcentral_reports.user_activity(call_days), call_days)
 
     logger.info(
         "AT&T number audit: %d AT&T numbers (%d unreadable cells); %s",
@@ -128,4 +185,4 @@ def run_att_audit(rows: list[list[str]]) -> dict:
         summarize(result),
     )
 
-    return {"att_numbers": len(att), "unreadable": unreadable, "rows": result}
+    return {"att_numbers": len(att), "unreadable": unreadable, "rows": result, "columns": columns(call_days)}

@@ -206,7 +206,7 @@ async def audit_log(
 # ---- AT&T number audit (upload) -----------------------------------------
 
 
-async def _run_att_audit(report: UploadFile) -> dict:
+async def _run_att_audit(report: UploadFile, all_numbers: bool, call_days: int = 0) -> dict:
     content = await report.read()
 
     try:
@@ -215,7 +215,7 @@ async def _run_att_audit(report: UploadFile) -> dict:
         raise HTTPException(status_code=400, detail=str(exc)) from None
 
     try:
-        return await run_in_threadpool(att_number_audit.run_att_audit, rows)
+        return await run_in_threadpool(att_number_audit.run_att_audit, rows, all_numbers, call_days)
     except (RingCentralError, PCR360Error) as exc:
         logger.error("AT&T number audit failed: %s", exc)
         raise HTTPException(status_code=502, detail=str(exc)) from None
@@ -236,6 +236,18 @@ ATT_RESPONSES = {
 )
 async def att_number_audit_csv(
     report: UploadFile = File(..., description="AT&T's User Inventory report (.xlsx or .csv)."),
+    all_numbers: bool = Query(
+        False,
+        description="Also list every RingCentral/PCR360 number AT&T doesn't have "
+        "(\"Not on AT&T list\"): the phone number audit and the AT&T list in one sheet.",
+    ),
+    call_days: int = Query(
+        ringcentral_reports.DEFAULT_UNUSED_DAYS,
+        ge=0,
+        le=MAX_ANALYTICS_DAYS,
+        description="Add the RingCentral user, department and calls in the last this many days "
+        "for numbers on a user extension (0-184; 0 leaves them out).",
+    ),
 ):
     """
     Upload AT&T's number inventory report (e.g. UserInvRpt_....xlsx) and get
@@ -246,17 +258,22 @@ async def att_number_audit_csv(
     - *Not in RingCentral, PCR360 Available*: spare numbers nothing uses
     - *Not in RingCentral or PCR360*: nobody tracks it
 
-    plus the phone number audit's PCR360 and RingCentral columns. The
-    numbers are read from the "Public TN" column (or the first column).
+    plus an **AT&T** column and the phone number audit's PCR360 and
+    RingCentral columns. With **all_numbers**, every RingCentral and PCR360
+    number AT&T doesn't list is added too (*Not on AT&T list*), so one sheet
+    has all three systems. Numbers on a RingCentral user extension also get
+    the user's name, department and **calls** over the last **call_days**
+    days (as in /reports/ringcentral/unused-licenses): 0 calls = a license
+    nobody uses. The numbers are read from the "Public TN" column (or the first column).
     Read-only on every system; the file isn't kept. Takes 1-3 minutes.
 
     On this page: click **Authorize**, paste the reports secret, then
     **Try it out**, choose the file, **Execute** > **Download file**.
     """
 
-    audit = await _run_att_audit(report)
-    body = ringcentral_reports.to_csv(audit["rows"], att_number_audit.COLUMNS)
-    filename = f"att-number-audit-{date.today().isoformat()}.csv"
+    audit = await _run_att_audit(report, all_numbers, call_days)
+    body = ringcentral_reports.to_csv(audit["rows"], audit["columns"])
+    filename = f"att-number-audit{'-all' if all_numbers else ''}-{date.today().isoformat()}.csv"
 
     return Response(
         content=body,
@@ -272,10 +289,15 @@ async def att_number_audit_csv(
 )
 async def att_number_audit_summary(
     report: UploadFile = File(..., description="AT&T's User Inventory report (.xlsx or .csv)."),
+    all_numbers: bool = Query(
+        False,
+        description="Also list every RingCentral/PCR360 number AT&T doesn't have "
+        "(\"Not on AT&T list\"): the phone number audit and the AT&T list in one sheet.",
+    ),
 ):
     """How many AT&T numbers fall in each category (see /reports/number-audit/att)."""
 
-    audit = await _run_att_audit(report)
+    audit = await _run_att_audit(report, all_numbers)
 
     return {
         "att_numbers": audit["att_numbers"],

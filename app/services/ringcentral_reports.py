@@ -15,6 +15,35 @@ DEFAULT_UNUSED_DAYS = 180
 UNUSED_COLUMNS = ["Extension", "Name", "Email", "Department", "Extension ID", "Calls"]
 
 
+def user_activity(days: int = DEFAULT_UNUSED_DAYS, now: datetime | None = None) -> dict[str, dict]:
+    """
+    Every enabled RingCentral user by extension number: {"name",
+    "department", "calls"}, calls being inbound + outbound in the last
+    `days` days (0 = none; the same data as unused_licenses).
+    """
+
+    if not 1 <= days <= analytics.MAX_ANALYTICS_DAYS:
+        raise ValueError(f"days must be between 1 and {analytics.MAX_ANALYTICS_DAYS}")
+
+    now = now or datetime.now(timezone.utc)
+    platform = get_platform()
+
+    users = analytics.list_user_extensions(platform)
+    counts = analytics.call_counts_by_user(platform, now - timedelta(days=days), now)
+
+    activity = {}
+    for user in users:
+        number = str(user.get("extensionNumber") or "")
+        if number:
+            activity[number] = {
+                "name": user.get("name") or "",
+                "department": (user.get("contact") or {}).get("department") or "",
+                "calls": counts.get(str(user.get("id")), 0),
+            }
+
+    return activity
+
+
 def unused_licenses(days: int = DEFAULT_UNUSED_DAYS, now: datetime | None = None) -> list[dict]:
     """
     Enabled RingCentral users with no calls (inbound or outbound) in the

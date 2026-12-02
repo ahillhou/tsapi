@@ -98,9 +98,15 @@ CSV with one row per AT&T number. Its **Category** says where the number is:
 - *Not in RingCentral, PCR360 Available*: spare numbers nothing uses
 - *Not in RingCentral or PCR360*: nobody tracks it
 
-The other columns are the phone number audit's, so a moved number that
-PCR360 still calls Available stands out. Numbers come from the "Public TN"
-column (or the first column). `POST /reports/number-audit/att/summary`
+An **AT&T** column says whether the number is on AT&T's list, and the other
+columns are the phone number audit's, so a moved number that PCR360 still
+calls Available stands out. With `?all_numbers=true` every RingCentral and
+PCR360 number AT&T doesn't list is added as *Not on AT&T list*: the phone
+number audit and the AT&T list in one sheet (about 26,000 rows). Numbers
+on a RingCentral user extension also get the user's name, department and
+**calls** in the last `call_days` days (default 180, max 184, `0` leaves
+them out); 0 calls is a license nobody uses, as in the unused-licenses
+report. Numbers come from the "Public TN" column (or the first column). `POST /reports/number-audit/att/summary`
 returns just the counts. On the Swagger page: Authorize, **Try it out**,
 choose the file, **Execute**. Read-only; the file isn't kept, and AT&T
 files stay out of git. Takes 1-3 minutes.
