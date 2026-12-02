@@ -111,6 +111,23 @@ returns just the counts. On the Swagger page: Authorize, **Try it out**,
 choose the file, **Execute**. Read-only; the file isn't kept, and AT&T
 files stay out of git. Takes 1-3 minutes.
 
+### RingCentral company custom rules
+
+The Admin Portal has no export for Company Call Handling > Custom rules,
+so `/reports/ringcentral/custom-rules` lists them: one row per rule and
+number it's linked to, with enabled, action, where it sends calls
+(extension, name, type), schedule and callers. Reading ~400 rules takes
+several minutes under RingCentral's rate limits, so it runs in the
+background:
+
+1. `POST /reports/ringcentral/custom-rules/run` starts it.
+2. `GET /reports/ringcentral/custom-rules/status` shows progress
+   (`running`, rules read so far, then `done` or `failed`).
+3. `GET /reports/ringcentral/custom-rules` downloads the CSV.
+
+The result is kept in memory until the next run or a redeploy (the last
+one stays downloadable while a new run goes). Read-only; reports secret.
+
 ## Audit logs (CSV)
 
 Some flows add one CSV row for everything they do, kept per month in

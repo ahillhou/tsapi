@@ -11,7 +11,7 @@ from app.clients.ringcentral.analytics import MAX_ANALYTICS_DAYS
 from app.clients.ringcentral.errors import RingCentralError
 from app.core import audit
 from app.core.security import require_reports_secret
-from app.services import att_number_audit, number_audit, ringcentral_reports, spreadsheet
+from app.services import att_number_audit, company_rules_report, number_audit, ringcentral_reports, spreadsheet
 
 logger = logging.getLogger(__name__)
 
@@ -304,3 +304,75 @@ async def att_number_audit_summary(
         "unreadable_cells": audit["unreadable"],
         "counts": att_number_audit.summarize(audit["rows"]),
     }
+
+
+# ---- company custom rules (background job) ------------------------------
+
+
+@router.post(
+    "/ringcentral/custom-rules/run",
+    summary="Start reading the company custom rules (background)",
+    status_code=202,
+    responses={401: {"description": "Missing or wrong secret (use Authorize)"}},
+)
+async def company_custom_rules_run():
+    """
+    Starts reading every RingCentral company custom rule (Phone System >
+    Company > Company Call Handling > Custom rules). It takes several
+    minutes; watch **/reports/ringcentral/custom-rules/status**, then
+    download **/reports/ringcentral/custom-rules**. Running it again while
+    it runs does nothing. Read-only.
+    """
+
+    return company_rules_report.start()
+
+
+@router.get(
+    "/ringcentral/custom-rules/status",
+    summary="Progress of the company custom rules report",
+    responses={401: {"description": "Missing or wrong secret (use Authorize)"}},
+)
+async def company_custom_rules_status():
+    """`never run`, `running` (with rules read so far), `done` or `failed`."""
+
+    return company_rules_report.status()
+
+
+@router.get(
+    "/ringcentral/custom-rules",
+    summary="Company custom rules and their numbers (CSV)",
+    response_class=Response,
+    responses={
+        200: {"content": {"text/csv": {}}, "description": "CSV file"},
+        401: {"description": "Missing or wrong secret (use Authorize)"},
+        409: {"description": "No finished run yet (start one with /run)"},
+    },
+)
+async def company_custom_rules_csv():
+    """
+    The last finished run: one row per company custom rule and number it's
+    linked to, with whether it's enabled, the action and where it sends
+    calls (extension, name, type), its schedule and callers.
+
+    On this page: **Authorize**, run **POST /reports/ringcentral/custom-rules/run**,
+    wait until **status** says `done`, then **Try it out** > **Execute** here
+    > **Download file**.
+    """
+
+    rows, finished = company_rules_report.latest_rows()
+
+    if rows is None:
+        state = company_rules_report.status()
+        raise HTTPException(
+            status_code=409,
+            detail=f"No finished run yet ({state['status']}); start one with POST /reports/ringcentral/custom-rules/run",
+        )
+
+    body = ringcentral_reports.to_csv(rows, company_rules_report.COLUMNS)
+    stamp = (finished or "").replace(":", "").replace(" ", "-")
+
+    return Response(
+        content=body,
+        media_type="text/csv",
+        headers={"Content-Disposition": f'attachment; filename="company-custom-rules-{stamp}.csv"'},
+    )
