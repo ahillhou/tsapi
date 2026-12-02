@@ -30,6 +30,8 @@ pydantic-core==2.50.4
     # via pydantic
 python-dotenv==1.2.4
     # via voice-request
+python-multipart==0.0.34
+    # via voice-request
 requests==2.34.2
     # via
     #   ringcentral

@@ -85,6 +85,26 @@ on their last 10 digits. Read-only on both systems; takes 1-3 minutes
 because RingCentral rate-limits its number list. Same reports secret and
 Swagger Authorize steps as above.
 
+### AT&T number report
+
+`POST /reports/number-audit/att` takes AT&T's number inventory report
+(the `UserInvRpt_....xlsx` export, or a .csv) as an upload and returns a
+CSV with one row per AT&T number. Its **Category** says where the number is:
+
+- *In RingCentral (moved; AT&T still lists it)*: for the AT&T cleanup
+  (737 on the 2026-11-04 report)
+- *Not in RingCentral, PCR360 Active / Order Pending / Inactive*: still at
+  AT&T, or PCR360 is out of date
+- *Not in RingCentral, PCR360 Available*: spare numbers nothing uses
+- *Not in RingCentral or PCR360*: nobody tracks it
+
+The other columns are the phone number audit's, so a moved number that
+PCR360 still calls Available stands out. Numbers come from the "Public TN"
+column (or the first column). `POST /reports/number-audit/att/summary`
+returns just the counts. On the Swagger page: Authorize, **Try it out**,
+choose the file, **Execute**. Read-only; the file isn't kept, and AT&T
+files stay out of git. Takes 1-3 minutes.
+
 ## Audit logs (CSV)
 
 Some flows add one CSV row for everything they do, kept per month in

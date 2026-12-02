@@ -358,8 +358,11 @@ class Client:
         elif isinstance(content, str):
             content = content.encode("utf-8")
 
-        hdrs = [(b"content-type", b"application/json"), (b"host", b"test")]
-        hdrs += [(k.lower().encode(), v.encode()) for k, v in (headers or {}).items()]
+        extra = [(k.lower().encode(), v.encode()) for k, v in (headers or {}).items()]
+        hdrs = [(b"host", b"test")]
+        if not any(k == b"content-type" for k, v in extra):
+            hdrs.append((b"content-type", b"application/json"))
+        hdrs += extra
 
         return asyncio.run(self._call(method, path, content or b"", hdrs, query.encode()))
 

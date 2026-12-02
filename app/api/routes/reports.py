@@ -3,7 +3,7 @@
 import logging
 from datetime import date
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Response
+from fastapi import APIRouter, Depends, File, HTTPException, Query, Response, UploadFile
 from fastapi.concurrency import run_in_threadpool
 
 from app.clients.pcr360 import PCR360Error
@@ -11,7 +11,7 @@ from app.clients.ringcentral.analytics import MAX_ANALYTICS_DAYS
 from app.clients.ringcentral.errors import RingCentralError
 from app.core import audit
 from app.core.security import require_reports_secret
-from app.services import number_audit, ringcentral_reports
+from app.services import att_number_audit, number_audit, ringcentral_reports, spreadsheet
 
 logger = logging.getLogger(__name__)
 
@@ -201,3 +201,84 @@ async def audit_log(
         media_type="text/csv",
         headers={"Content-Disposition": f'attachment; filename="{log}-{month}.csv"'},
     )
+
+
+# ---- AT&T number audit (upload) -----------------------------------------
+
+
+async def _run_att_audit(report: UploadFile) -> dict:
+    content = await report.read()
+
+    try:
+        rows = spreadsheet.read_rows(report.filename or "", content)
+    except spreadsheet.SpreadsheetError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from None
+
+    try:
+        return await run_in_threadpool(att_number_audit.run_att_audit, rows)
+    except (RingCentralError, PCR360Error) as exc:
+        logger.error("AT&T number audit failed: %s", exc)
+        raise HTTPException(status_code=502, detail=str(exc)) from None
+
+
+ATT_RESPONSES = {
+    400: {"description": "The file isn't a readable .xlsx or .csv"},
+    401: {"description": "Missing or wrong secret (use Authorize)"},
+    502: {"description": "PCR360 or RingCentral refused or failed"},
+}
+
+
+@router.post(
+    "/number-audit/att",
+    summary="AT&T number report vs RingCentral and PCR360 (CSV)",
+    response_class=Response,
+    responses={200: {"content": {"text/csv": {}}, "description": "CSV file"}, **ATT_RESPONSES},
+)
+async def att_number_audit_csv(
+    report: UploadFile = File(..., description="AT&T's User Inventory report (.xlsx or .csv)."),
+):
+    """
+    Upload AT&T's number inventory report (e.g. UserInvRpt_....xlsx) and get
+    one row per AT&T number with a **Category**:
+
+    - *In RingCentral (moved; AT&T still lists it)*: for the AT&T cleanup
+    - *Not in RingCentral, PCR360 Active*: still at AT&T, or PCR is stale
+    - *Not in RingCentral, PCR360 Available*: spare numbers nothing uses
+    - *Not in RingCentral or PCR360*: nobody tracks it
+
+    plus the phone number audit's PCR360 and RingCentral columns. The
+    numbers are read from the "Public TN" column (or the first column).
+    Read-only on every system; the file isn't kept. Takes 1-3 minutes.
+
+    On this page: click **Authorize**, paste the reports secret, then
+    **Try it out**, choose the file, **Execute** > **Download file**.
+    """
+
+    audit = await _run_att_audit(report)
+    body = ringcentral_reports.to_csv(audit["rows"], att_number_audit.COLUMNS)
+    filename = f"att-number-audit-{date.today().isoformat()}.csv"
+
+    return Response(
+        content=body,
+        media_type="text/csv",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
+
+
+@router.post(
+    "/number-audit/att/summary",
+    summary="AT&T number report: counts only (JSON)",
+    responses=ATT_RESPONSES,
+)
+async def att_number_audit_summary(
+    report: UploadFile = File(..., description="AT&T's User Inventory report (.xlsx or .csv)."),
+):
+    """How many AT&T numbers fall in each category (see /reports/number-audit/att)."""
+
+    audit = await _run_att_audit(report)
+
+    return {
+        "att_numbers": audit["att_numbers"],
+        "unreadable_cells": audit["unreadable"],
+        "counts": att_number_audit.summarize(audit["rows"]),
+    }
