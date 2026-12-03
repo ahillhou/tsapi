@@ -4,15 +4,15 @@ from app.services.nurse_dayoff import parse_command
 
 NBSP = " "
 RULE_PATH = "/restapi/v2/accounts/~/extensions/{}/comm-handling/voice/interaction-rules/r9"
-DAYOFF = {"command": "DAYOFF", "extensionId": "101", "sender": "+15555550100"}
+DAYOFF = {"command": "OUT", "extensionId": "101", "sender": "+15555550100"}
 
 
 @pytest.mark.parametrize(
     "message, expected",
     [
-        ("DAYOFF", {"command": "DAYOFF", "target_extension": None}),
-        ("  back  ", {"command": "BACK", "target_extension": None}),
-        ("dayoff 1234", {"command": "DAYOFF", "target_extension": "1234"}),
+        ("OUT", {"command": "OUT", "target_extension": None}),
+        ("  in  ", {"command": "IN", "target_extension": None}),
+        ("out 1234", {"command": "OUT", "target_extension": "1234"}),
         ("", None),
         ("   ", None),
         ("!!!", None),
@@ -22,45 +22,26 @@ def test_parse_command(message, expected):
     assert parse_command(message) == expected
 
 
-@pytest.mark.parametrize(
-    "message",
-    [
-        "Day off",
-        "day-off",
-        "Dayoff.",
-        "DAY OFF!",
-        "days off",
-        "Taking the day off",
-        "out",
-        "I'm out sick",
-        "OOO",
-        "Out today, back tomorrow",
-        "Enable",
-        "enabled",
-    ],
-)
-def test_ways_to_say_dayoff(message):
-    assert parse_command(message) == {"command": "DAYOFF", "target_extension": None}
+@pytest.mark.parametrize("message", ["Out", "out.", "OUT!", "I'm out", "Out today"])
+def test_ways_to_say_out(message):
+    assert parse_command(message) == {"command": "OUT", "target_extension": None}
 
 
-@pytest.mark.parametrize(
-    "message",
-    ["Back", "back.", "I'm back!", "Im back", "BACK IN", "Returning today", "Back from my day off", "Disable", "disabled"],
-)
-def test_ways_to_say_back(message):
-    assert parse_command(message) == {"command": "BACK", "target_extension": None}
+@pytest.mark.parametrize("message", ["In", "in.", "IN!", "I'm in", "In today"])
+def test_ways_to_say_in(message):
+    assert parse_command(message) == {"command": "IN", "target_extension": None}
 
 
 @pytest.mark.parametrize(
     "message, expected",
     [
-        ("Day off 1234", ("DAYOFF", "1234")),
-        ("day off for ext 1234", ("DAYOFF", "1234")),
-        ("Day off ext. 1234", ("DAYOFF", "1234")),
-        ("dayoff x1234", ("DAYOFF", "1234")),
-        ("1234 day off", ("DAYOFF", "1234")),
-        ("Back #1234", ("BACK", "1234")),
-        ("back ext1234", ("BACK", "1234")),
+        ("Out 1234", ("OUT", "1234")),
+        ("out for ext 1234", ("OUT", "1234")),
+        ("Out ext. 1234", ("OUT", "1234")),
+        ("out x1234", ("OUT", "1234")),
+        ("1234 out", ("OUT", "1234")),
+        ("In #1234", ("IN", "1234")),
+        ("in ext1234", ("IN", "1234")),
     ],
 )
 def test_ways_to_give_an_extension(message, expected):
@@ -70,54 +51,32 @@ def test_ways_to_give_an_extension(message, expected):
 
 @pytest.mark.parametrize(
     "message, expected",
-    [
-        # ON / ENABLE turn the rule on; OFF / DISABLE turn it off
-        ("ON", ("DAYOFF", None)),
-        ("on.", ("DAYOFF", None)),
-        ("on 1234", ("DAYOFF", "1234")),
-        ("x1234 on", ("DAYOFF", "1234")),
-        ("enable 1234", ("DAYOFF", "1234")),
-        ("OFF", ("BACK", None)),
-        ("off 1234", ("BACK", "1234")),
-        ("disable x1234", ("BACK", "1234")),
-        # ON / OFF only count when there's no other command word
-        ("On PTO tomorrow", ("DAYOFF", None)),
-        ("On vacation", ("DAYOFF", None)),
-        ("Off sick", ("DAYOFF", None)),
-        ("Back on today", ("BACK", None)),
-        ("Day off", ("DAYOFF", None)),  # one word, not OFF
-        ("off on", ("BACK", None)),  # first one wins
-    ],
+    [("Out today, in tomorrow", "OUT"), ("in, then out", "IN")],
 )
-def test_on_and_off(message, expected):
-    command, extension = expected
-    assert parse_command(message) == {"command": command, "target_extension": extension}
+def test_first_keyword_wins(message, expected):
+    assert parse_command(message)["command"] == expected
 
 
 @pytest.mark.parametrize(
     "text, reply",
     [
-        ("ON", "Call rule enabled for Nurse 101."),
-        ("Enable", "Call rule enabled for Nurse 101."),
-        ("OFF", "Call rule disabled for Nurse 101."),
-        ("Disable", "Call rule disabled for Nurse 101."),
+        ("Out", "Call rule enabled for Nurse 101."),
+        ("In", "Call rule disabled for Nurse 101."),
     ],
 )
-def test_on_off_enable_disable_text_back(client, rc, text, reply):
+def test_out_and_in_text_back(client, rc, text, reply):
     response = client.post("/demo/dayoff", json_body={**DAYOFF, "command": text})
 
     assert response.json()["message"] == reply
 
 
-@pytest.mark.parametrize("message", ["hello", "office", "in the office", "online", "backup"])
+# The old words are no longer commands: only OUT and IN are.
+@pytest.mark.parametrize(
+    "message",
+    ["hello", "outside", "inside", "office", "DAYOFF", "Day off", "BACK", "ON", "OFF", "Enable", "Disable", "OOO"],
+)
 def test_other_texts_are_not_commands(message):
-    assert parse_command(message)["command"] not in ("DAYOFF", "BACK")
-
-
-def test_day_off_with_spaces_texts_back(client, rc):
-    response = client.post("/demo/dayoff", json_body={**DAYOFF, "command": "Day off"})
-
-    assert response.json()["message"].startswith("Call rule enabled for ")
+    assert parse_command(message)["command"] not in ("OUT", "IN")
 
 
 def _patches(rc):
@@ -127,7 +86,7 @@ def _patches(rc):
 # ---- /demo/dayoff --------------------------------------------------------
 
 
-def test_dayoff_enables_own_rule_and_texts_back(client, rc):
+def test_out_enables_own_rule_and_texts_back(client, rc):
     response = client.post("/demo/dayoff", json_body=DAYOFF)
 
     assert response.status_code == 200
@@ -142,8 +101,8 @@ def test_dayoff_enables_own_rule_and_texts_back(client, rc):
     ]
 
 
-def test_manager_back_with_extension_number_targets_that_nurse(client, rc):
-    response = client.post("/demo/dayoff", json_body={**DAYOFF, "command": "back 1234"})
+def test_manager_in_with_extension_number_targets_that_nurse(client, rc):
+    response = client.post("/demo/dayoff", json_body={**DAYOFF, "command": "in 1234"})
 
     assert response.json()["message"] == "Call rule disabled for Target Nurse."
     assert _patches(rc) == [(RULE_PATH.format("555"), False)]
@@ -152,7 +111,7 @@ def test_manager_back_with_extension_number_targets_that_nurse(client, rc):
 def test_invalid_command_changes_nothing_but_still_replies(client, rc):
     response = client.post("/demo/dayoff", json_body={**DAYOFF, "command": "hello"})
 
-    assert response.json()["message"] == "Invalid command. Use DAYOFF or BACK."
+    assert response.json()["message"] == "Invalid command. Use OUT or IN."
     assert _patches(rc) == []
     assert len(rc.sms_sent()) == 1
 
@@ -168,7 +127,7 @@ def test_missing_rule_is_reported(client, rc):
 
 def test_ringcentral_non_breaking_spaces_and_padding_are_handled(client, rc):
     body = (
-        '{"command":' + NBSP + '" DAYOFF ",' + NBSP
+        '{"command":' + NBSP + '" OUT ",' + NBSP
         + '"extensionId": " 101 ", "sender": " +15555550100 "}'
     )
 
@@ -232,14 +191,14 @@ def test_ringcentral_dayoff_is_not_implemented(client, rc):
     assert rc.calls == []
 
 
-# ---- plain DAYOFF/BACK acts on the sender's own extension ----------------
+# ---- plain OUT/IN acts on the sender's own extension ----------------
 
 LOOKUP = "/restapi/v2/accounts/~/phone-numbers?phoneNumber=%2B15555550100"
 
 
-def test_plain_dayoff_targets_the_sender_not_the_workflow_extension(client, rc):
+def test_plain_out_targets_the_sender_not_the_workflow_extension(client, rc):
     # The workflow now runs on ext 41100, so extensionId is always that one.
-    body = {"command": "DAYOFF", "extensionId": "1619021040", "sender": "+15555550100"}
+    body = {"command": "OUT", "extensionId": "1619021040", "sender": "+15555550100"}
 
     response = client.post("/demo/dayoff", json_body=body)
 
@@ -253,7 +212,7 @@ def test_plain_dayoff_targets_the_sender_not_the_workflow_extension(client, rc):
 
 @pytest.mark.parametrize("sender", ["(555) 555-0100", "5555550100", "1-555-555-0100"])
 def test_sender_number_formats_are_normalised(client, rc, sender):
-    client.post("/demo/dayoff", json_body={**DAYOFF, "command": "BACK", "sender": sender})
+    client.post("/demo/dayoff", json_body={**DAYOFF, "command": "IN", "sender": sender})
 
     assert [path for method, path, *_ in rc.calls if method == "GET"][0] == LOOKUP
     assert _patches(rc) == [(RULE_PATH.format("101"), False)]
@@ -263,15 +222,15 @@ def test_phone_not_on_an_extension_gets_told_to_add_the_extension(client, rc):
     response = client.post("/demo/dayoff", json_body={**DAYOFF, "sender": "+15555559999"})
 
     assert response.json()["message"] == (
-        "DAYOFF needs your extension: this phone isn't on a RingCentral extension. "
-        "Text DAYOFF followed by your extension number."
+        "OUT needs your extension: this phone isn't on a RingCentral extension. "
+        "Text OUT followed by your extension number."
     )
     assert _patches(rc) == []
     assert rc.sms_sent()[0]["to"] == [{"phoneNumber": "+15555559999"}]
 
 
 def test_naming_an_extension_skips_the_sender_lookup(client, rc):
-    client.post("/demo/dayoff", json_body={**DAYOFF, "command": "dayoff 1234"})
+    client.post("/demo/dayoff", json_body={**DAYOFF, "command": "out 1234"})
 
     assert not [p for m, p, *_ in rc.calls if m == "GET" and "phone-numbers" in p]
     assert _patches(rc) == [(RULE_PATH.format("555"), True)]

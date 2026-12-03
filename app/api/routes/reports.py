@@ -157,7 +157,7 @@ async def phone_number_audit_summary():
 async def audit_log_months(log: str):
     """
     Months with a CSV for this audit log, newest first, e.g. `nurse-dayoff`
-    (one row per day-off/back text).
+    (one row per nurse OUT/IN text).
     """
 
     return {"log": log, "months": audit.months(log)}
@@ -180,7 +180,7 @@ async def audit_log(
 ):
     """
     One month of an audit log as recorded, e.g. `nurse-dayoff`: every
-    day-off/back text, what it was read as, who it changed and the reply.
+    nurse OUT/IN text, what it was read as, who it changed and the reply.
 
     On this page: click **Authorize**, paste the reports secret, then
     **Try it out** > **Execute** > **Download file**.

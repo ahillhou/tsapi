@@ -99,7 +99,7 @@ Fallback options: cache the number->id map at startup/TTL, or use the company di
 search (`POST /restapi/v1.0/account/~/directory/contacts/search`, scope ReadAccounts /
 directory permission, unverified).
 
-Finding by **phone number** (used for nurse DAYOFF/BACK, `get_extension_by_phone_number`):
+Finding by **phone number** (used for nurse OUT/IN, `get_extension_by_phone_number`):
 `GET /restapi/v2/accounts/~/phone-numbers?phoneNumber=%2B18659741100` returns 0 or 1
 records; `extension` = `{id, extensionNumber}` when the number is on one. Confirmed on
 the live account 2026-11-20. The `+` must be sent as `%2B`: passing `phoneNumber` as an
@@ -282,7 +282,7 @@ Confirmed on a test queue (2026-11):
    (unverified); if accepted, switch to it. Also `find_dayoff_rule` matches by `displayName`
    string - brittle if an admin renames the rule; consider storing rule ids or a config
    setting for the name.
-6. `DAYOFF`/`BACK` via `/ringcentral/dnd` and the rule toggle both change availability
+6. `DAYOFF`/`BACK` via `/ringcentral/dnd` and the `OUT`/`IN` rule toggle (`/demo/dayoff`) both change availability
    differently (DND presence vs custom rule); decide on one to avoid conflicting states.
 7. SMS `from` (`rc_sms_from_number`) must be SMS-enabled on the JWT user's extension; a
    campaign lapse makes replies fail silently (we only log the exception). Surface it.

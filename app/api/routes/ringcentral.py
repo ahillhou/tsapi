@@ -44,7 +44,7 @@ async def read_ringcentral_json(request: Request) -> dict:
 
 @router.post("/demo/dayoff")
 async def demo_dayoff(request: Request):
-    """Nurse texts DAYOFF/BACK -> toggle their call rule and text back."""
+    """Nurse texts OUT/IN -> turn their out-of-office call rule on/off and text back."""
 
     data = await read_ringcentral_json(request)
 

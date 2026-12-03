@@ -9,7 +9,7 @@ import pytest
 from app.core import audit
 from app.services import nurse_dayoff
 
-DAYOFF = {"command": "Day off", "extensionId": "1619021040", "sender": "+15555550100"}
+DAYOFF = {"command": "Out", "extensionId": "1619021040", "sender": "+15555550100"}
 SECRET = {"X-Webhook-Secret": "report-secret"}
 NOW = datetime(2026, 12, 1, 9, 30, 5, tzinfo=audit.TIMEZONE)
 
@@ -81,8 +81,8 @@ def test_dayoff_text_is_recorded(client, audit_dir):
     assert _rows(audit_dir) == [{
         "time": "2026-12-01 09:30:05",
         "sender": "+15555550100",
-        "message": "Day off",
-        "command": "DAYOFF",
+        "message": "Out",
+        "command": "OUT",
         "typed_extension": "",
         "extension_number": "",
         "extension_name": "Nurse 101",
@@ -97,11 +97,11 @@ def test_dayoff_text_is_recorded(client, audit_dir):
 
 
 def test_manager_text_records_the_extension_acted_on(client, audit_dir):
-    client.post("/demo/dayoff", json_body={**DAYOFF, "command": "back x1234"})
+    client.post("/demo/dayoff", json_body={**DAYOFF, "command": "in x1234"})
 
     [row] = _rows(audit_dir)
     assert {k: row[k] for k in ("command", "typed_extension", "extension_number", "extension_name", "outcome")} == {
-        "command": "BACK",
+        "command": "IN",
         "typed_extension": "1234",
         "extension_number": "1234",
         "extension_name": "Target Nurse",
@@ -114,7 +114,7 @@ def test_manager_text_records_the_extension_acted_on(client, audit_dir):
     [
         ({"command": "hello"}, "invalid_command"),
         ({"sender": "+15555559999"}, "phone_not_on_extension"),
-        ({"command": "dayoff 9999"}, "extension_not_found"),
+        ({"command": "out 9999"}, "extension_not_found"),
     ],
 )
 def test_texts_that_change_nothing_are_recorded_with_why(client, rc, audit_dir, monkeypatch, body, outcome):
@@ -157,11 +157,11 @@ def test_ringcentral_error_is_recorded_and_still_raised(rc, audit_dir, monkeypat
     monkeypatch.setattr(rc, "patch", broken_patch)
 
     with pytest.raises(RuntimeError):
-        nurse_dayoff.handle_sms_command("1619021040", "DAYOFF", "+15555550100")
+        nurse_dayoff.handle_sms_command("1619021040", "OUT", "+15555550100")
 
     [row] = _rows(audit_dir)
     assert (row["outcome"], row["error"], row["reply_sent"]) == ("error", "RuntimeError: RingCentral down", "no")
-    assert row["message"] == "DAYOFF"
+    assert row["message"] == "OUT"
 
 
 # ---- download ------------------------------------------------------------

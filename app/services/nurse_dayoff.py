@@ -1,11 +1,11 @@
 """
 Student Health nurse "day off" via SMS.
 
-A RingCentral workflow forwards a text like "DAYOFF" or "BACK" (optionally
-followed by an extension number, for managers). We turn the nurse's
-"Nurses Out of Office Custom Rule" on or off and text back the result.
+A RingCentral workflow forwards a text "OUT" or "IN" (optionally with an
+extension number, for managers). OUT turns the nurse's "Nurses Out of
+Office Custom Rule" on, IN turns it off, and we text back the result.
 
-A plain DAYOFF/BACK acts on the extension that owns the number the text
+A plain OUT/IN acts on the extension that owns the number the text
 came from. (The workflow's own extension, sent as extensionId, is the
 number everyone texts, ext 41100, so it says nothing about the sender.)
 """
@@ -28,20 +28,10 @@ from app.core import audit
 
 logger = logging.getLogger(__name__)
 
-COMMANDS = ("DAYOFF", "BACK")
-
-# Words that mean each command, so people can text it the way they'd say it:
-# "Day off", "day-off", "I'm out today", "OOO", "Enable", "Back!", "I'm back",
-# "Disable"... DAYOFF turns the out-of-office rule on, BACK turns it off.
-# The first of these words in the text wins, so "Out today, back tomorrow"
-# is DAYOFF and "Back from my day off" is BACK.
-DAYOFF_WORDS = {"dayoff", "dayoffs", "out", "ooo", "sick", "pto", "vacation", "enable", "enabled"}
-BACK_WORDS = {"back", "return", "returning", "returned", "disable", "disabled"}
-# ON / OFF switch the rule itself: ON = rule on (DAYOFF), OFF = rule off
-# (BACK). They're common words ("On PTO tomorrow", "Off sick"), so they
-# count only when the text has no word above; then the first one wins.
-# "Day off" is read as one word (dayoff), not as OFF.
-FALLBACK_WORDS = {"on": "DAYOFF", "off": "BACK"}
+# The only two keywords, agreed with Student Health: OUT turns the
+# out-of-office rule on, IN turns it off. Case and punctuation don't matter
+# ("Out", "in."); if a text has both, the first one wins.
+COMMANDS = ("OUT", "IN")
 
 # A token that is an extension number: "1234", "x1234", "ext1234", "#1234".
 _EXTENSION = re.compile(r"^(?:ext|x|#)?(\d{3,8})$")
@@ -49,36 +39,27 @@ _EXTENSION = re.compile(r"^(?:ext|x|#)?(\d{3,8})$")
 
 def parse_command(message: str) -> dict | None:
     """
-    'dayoff 1234' -> {'command': 'DAYOFF', 'target_extension': '1234'}
+    'out 1234' -> {'command': 'OUT', 'target_extension': '1234'}
 
-    Case, punctuation and extra words don't matter ("Day off ext. 1234",
-    "I'm back!"). A text with neither command gets its first word as the
-    command, which handle() then rejects.
+    Case and punctuation don't matter ("Out", "In ext. 1234"). A text with
+    neither keyword gets its first word as the command, which handle() then
+    rejects.
     """
 
-    # "Day-off" / "day off" -> "dayoff"; "ext. 1234" -> "ext 1234".
-    text = re.sub(r"\bdays?[\s\-_]*offs?\b", "dayoff", message.lower())
-    words = re.findall(r"[a-z0-9#]+", text)
+    words = re.findall(r"[a-z0-9#]+", message.lower())
 
     if not words:
         return None
 
     command = None
-    fallback = None
     target_extension = None
 
     for word in words:
         number = _EXTENSION.match(word)
         if number and target_extension is None:
             target_extension = number.group(1)
-        elif command is None and word in DAYOFF_WORDS:
-            command = "DAYOFF"
-        elif command is None and word in BACK_WORDS:
-            command = "BACK"
-        elif fallback is None and word in FALLBACK_WORDS:
-            fallback = FALLBACK_WORDS[word]
-
-    command = command or fallback
+        elif command is None and word.upper() in COMMANDS:
+            command = word.upper()
 
     return {
         "command": command or words[0].upper(),
@@ -94,7 +75,7 @@ AUDIT_LOG = "nurse-dayoff"
 AUDIT_COLUMNS = [
     "sender",  # phone number the text came from
     "message",  # the text as received
-    "command",  # what it was read as: DAYOFF, BACK or the rejected word
+    "command",  # what it was read as: OUT, IN or the rejected word
     "typed_extension",  # extension number in the text (manager), if any
     "extension_number",  # extension acted on
     "extension_name",
@@ -146,7 +127,7 @@ class NurseDayOffService:
         details.update(command=command, typed_extension=target_extension_number)
 
         if command not in COMMANDS:
-            return done("invalid_command", "Invalid command. Use DAYOFF or BACK.")
+            return done("invalid_command", "Invalid command. Use OUT or IN.")
 
         if not target_extension_number:
             # Nurse texting about themselves: the extension that owns the
@@ -178,7 +159,7 @@ class NurseDayOffService:
         if not rule:
             return done("rule_not_found", f"Call rule not found for {extension['name']}.")
 
-        enabled = command == "DAYOFF"
+        enabled = command == "OUT"
         details["rule_was_enabled"] = rule.get("enabled")
 
         update_interaction_rule(self.platform, extension["id"], rule["id"], enabled)
