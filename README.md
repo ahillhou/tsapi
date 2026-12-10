@@ -215,7 +215,9 @@ Handling & Agents > Custom rules), one rule per event:
 - Leave it turned off.
 
 Staff text the RingCentral workflow number: `FOOTBALL ON` (any other event
-goes off), `FOOTBALL OFF`, `EVENT OFF`, `STATUS`; anything else gets the
+goes off), `FOOTBALL OFF`, `EVENT OFF`, `STATUS` (which event is on, then
+every custom rule on the queue with ON/off; rules not named `Event - …` are
+listed but can't be switched by text); anything else gets the
 list of commands and events. Only numbers in `PARKING_EVENT_SENDERS` are
 answered; texts from other numbers are ignored without a reply. The
 workflow posts `{"command": <text>, "sender": <phone number>}`.

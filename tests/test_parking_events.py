@@ -191,11 +191,28 @@ def test_event_off_turns_every_event_off(staff_client, queue):
 def test_status_reports_and_changes_nothing(staff_client, queue):
     response = _text(staff_client, "status")
 
-    assert response.json()["message"] == "Event message on: Home Concert."
+    assert response.json()["message"] == (
+        "Event message on: Home Concert. All custom rules: Football off, "
+        "Home Concert ON, Lunch break ON (not switched by text)."
+    )
     assert queue.puts() == []
+    assert queue.sms()[0]["text"] == response.json()["message"]
 
     queue.rules[1]["enabled"] = False
-    assert _text(staff_client, "status").json()["message"] == "No event message is on."
+    queue.rules[2]["enabled"] = False
+    assert _text(staff_client, "status").json()["message"] == (
+        "No event message is on. All custom rules: Football off, "
+        "Home Concert off, Lunch break off (not switched by text)."
+    )
+    assert queue.puts() == []
+
+
+def test_status_with_no_custom_rules(staff_client, queue):
+    queue.rules = []
+
+    assert _text(staff_client, "status").json()["message"] == (
+        "No event message is on. No custom rules on this queue yet."
+    )
 
 
 def test_unknown_event_lists_events_and_changes_nothing(staff_client, queue):

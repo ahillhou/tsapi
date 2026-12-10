@@ -12,7 +12,9 @@ Approved staff then text the workflow number:
     FOOTBALL ON    turn on that event's message (any other one goes off)
     FOOTBALL OFF   turn it off
     EVENT OFF      turn every event message off
-    STATUS         say which message is on
+    STATUS         say which message is on, then list every custom rule
+                   on the queue with ON/off (rules not named "Event - ..."
+                   are listed but can't be switched by text)
     anything else  list the commands and events
 
 The only thing this changes is whether a rule is on. Recordings, agents and
@@ -101,11 +103,32 @@ def _help(events: dict) -> str:
     )
 
 
+def _all_rules(rules: list[dict]) -> str:
+    """
+    Every custom rule on the queue with its state, in RingCentral's order:
+    'Football off, Home Concert ON, Lunch break ON (not switched by text)'.
+    """
+
+    if not rules:
+        return "No custom rules on this queue yet."
+
+    parts = []
+    for rule in rules:
+        name = event_name(rule.get("name"))
+        state = "ON" if rule.get("enabled") else "off"
+        if name:
+            parts.append(f"{name} {state}")
+        else:
+            parts.append(f"{rule.get('name') or 'Unnamed rule'} {state} (not switched by text)")
+    return f"All custom rules: {', '.join(parts)}."
+
+
 def switch_event(platform, queue_id: str, message: str) -> str:
     """Apply one texted command to the queue's event rules; return the reply."""
 
+    rules = list_custom_rules(platform, queue_id)
     events = {}  # key -> (display name, rule)
-    for rule in list_custom_rules(platform, queue_id):
+    for rule in rules:
         name = event_name(rule.get("name"))
         if name:
             events[_key(name)] = (name, rule)
@@ -114,9 +137,11 @@ def switch_event(platform, queue_id: str, message: str) -> str:
     on = [(name, rule) for name, rule in events.values() if rule.get("enabled")]
 
     if action == "STATUS":
-        if not on:
-            return "No event message is on."
-        return f"Event message on: {', '.join(name for name, _ in on)}."
+        if on:
+            summary = f"Event message on: {', '.join(name for name, _ in on)}."
+        else:
+            summary = "No event message is on."
+        return f"{summary} {_all_rules(rules)}"
 
     if action == "HELP":
         return _help(events)
