@@ -52,6 +52,9 @@ sleep = time.sleep  # replaced in tests
 _known_closed: set[int] = set()
 # Tickets found reopened after an earlier close; also left alone for good.
 _left_open: set[int] = set()
+# Tickets TDX says don't exist (404, e.g. deleted). Logged once, then skipped
+# quietly until the inquiry ages out of the window or the app restarts.
+_not_found: set[int] = set()
 _lock = threading.Lock()  # one run at a time (timer and Swagger)
 
 _TICKET_ID = re.compile(r"TDX Ticket ID#:\s*(\d+)")
@@ -171,9 +174,16 @@ def _close_one(inquiry: dict, dry_run: bool, run: dict) -> dict:
     if tid in _left_open:
         return {**result, "action": "reopened, left open"}
 
+    if tid in _not_found:
+        return {**result, "action": "ticket not found"}
+
     try:
         ticket = _tdx(tdx.get_prod_ticket, tid)
     except Exception as exc:  # one bad ticket must not stop the rest
+        if getattr(getattr(exc, "response", None), "status_code", None) == 404:
+            _not_found.add(tid)
+            logger.warning("TDX ticket %s for %s not found (deleted?); skipped from now on", tid, sd_number)
+            return {**result, "action": "ticket not found"}
         logger.error("Could not read TDX ticket %s for %s: %s", tid, sd_number, _why(exc))
         return {**result, "action": "error", "error": f"read failed: {_why(exc)}"}
 

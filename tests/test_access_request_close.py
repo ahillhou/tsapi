@@ -29,9 +29,11 @@ def waits(monkeypatch):
     monkeypatch.setattr(access_request_close, "sleep", slept.append)
     access_request_close._known_closed.clear()
     access_request_close._left_open.clear()
+    access_request_close._not_found.clear()
     yield slept
     access_request_close._known_closed.clear()
     access_request_close._left_open.clear()
+    access_request_close._not_found.clear()
 
 
 @pytest.fixture
@@ -151,14 +153,42 @@ def test_inquiry_without_ticket_number_is_skipped(pcr):
     assert _ticket_reads(pcr) == []
 
 
-def test_one_failed_ticket_does_not_stop_the_rest(pcr):
-    del pcr.prod_tickets[24800607]  # 404
+def test_one_failed_ticket_does_not_stop_the_rest(pcr, monkeypatch):
+    real_get = pcr.get
+
+    def get(url, **kwargs):
+        if url.endswith("/tickets/24800607"):
+            pcr.calls.append({"method": "GET", "url": url})
+            return FakeResponse(500, {})
+        return real_get(url, **kwargs)
+
+    monkeypatch.setattr("requests.get", get)
 
     result = close_completed(dry_run=False)
 
     assert result["results"][0]["action"] == "error"
-    assert result["results"][0]["error"] == "read failed: HTTPError 404"
+    assert result["results"][0]["error"] == "read failed: HTTPError 500"
     assert result["results"][1]["action"] == "resolved"
+
+
+def test_deleted_ticket_is_skipped_and_not_read_again(pcr, caplog):
+    del pcr.prod_tickets[24800607]  # TDX answers 404
+
+    with caplog.at_level("INFO"):
+        first = close_completed(dry_run=False)
+    assert first["results"][0]["action"] == "ticket not found"
+    assert first["results"][1]["action"] == "resolved"
+    assert first["counts"] == {"ticket not found": 1, "resolved": 1}
+    assert not [r for r in caplog.records if r.levelname == "ERROR"]
+    assert [c["url"] for c in _feed_posts(pcr)] == [f"{TDX_PROD_BASE}/api/2278/tickets/24803438/feed"]
+
+    reads = len(_ticket_reads(pcr))
+    caplog.clear()
+    with caplog.at_level("INFO"):
+        second = close_completed(dry_run=False)
+    assert second["results"][0]["action"] == "ticket not found"
+    assert len(_ticket_reads(pcr)) == reads
+    assert not [r for r in caplog.records if r.levelname in ("WARNING", "ERROR")]
 
 
 def test_only_limits_to_one_inquiry(pcr):
