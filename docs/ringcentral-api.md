@@ -263,6 +263,12 @@ Confirmed on a test queue (2026-11):
   refused (AWR-224); drop that field when copying a queue object back.
 - A new custom rule gets RingCentral's default greetings (Introductory "Default",
   ConnectingAudio "Acoustic"), not the queue's.
+- Greeting upload works (2026-12-10, test queue): multipart POST
+  `.../extension/{queueId}/greeting?apply=true`, part `json` =
+  `{"type": "Introductory", "answeringRule": {"id": ruleId}}`, part `binary` = a WAV
+  (22 kHz 16-bit mono from Windows text-to-speech was accepted). The rule's
+  `Introductory` greeting becomes `{custom: {id}}`. With the Python SDK use
+  `MultipartBuilder(platform).set_body(...).add((name, bytes, "audio/wav"), name="binary")`.
 - User extensions on this account refuse v1 answering-rule (CMN-468,
   NewCallHandlingAndForwarding); use v2 interaction rules for users, v1 for queues.
 
