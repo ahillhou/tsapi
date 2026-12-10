@@ -108,6 +108,9 @@ def _text(client, command, path=PROD, sender=STAFF):
         ("all off", ("ALL_OFF", None)),
         ("OFF", ("ALL_OFF", None)),
         ("status", ("STATUS", None)),
+        ("events", ("LIST", None)),
+        ("List", ("LIST", None)),
+        ("event list", ("LIST", None)),
         ("ON", ("HELP", None)),
         ("hello", ("HELP", None)),
         ("", ("HELP", None)),
@@ -220,7 +223,7 @@ def test_unknown_event_lists_events_and_changes_nothing(staff_client, queue):
 
     assert response.json()["message"] == (
         "No event called BASKETBALL. Text <EVENT> ON or <EVENT> OFF, EVENT OFF, "
-        "or STATUS. Events: Football, Home Concert."
+        "EVENTS, or STATUS. Events: Football, Home Concert."
     )
     assert queue.puts() == []
     assert len(queue.sms()) == 1
@@ -230,9 +233,26 @@ def test_anything_else_gets_help(staff_client, queue):
     response = _text(staff_client, "hi")
 
     assert response.json()["message"] == (
-        "Text <EVENT> ON or <EVENT> OFF, EVENT OFF, or STATUS. Events: Football, Home Concert."
+        "Text <EVENT> ON or <EVENT> OFF, EVENT OFF, EVENTS, or STATUS. "
+        "Events: Football, Home Concert."
     )
     assert queue.puts() == []
+
+
+def test_events_lists_event_messages_and_changes_nothing(staff_client, queue):
+    response = _text(staff_client, "events")
+
+    assert response.json()["message"] == (
+        "Events: Football off, Home Concert ON. Text <EVENT> ON to turn one on."
+    )
+    assert queue.puts() == []
+    assert queue.sms()[0]["text"] == response.json()["message"]
+
+
+def test_events_with_none_set_up(staff_client, queue):
+    queue.rules = [r for r in queue.rules if r["name"] == "Lunch break"]
+
+    assert _text(staff_client, "list").json()["message"] == "No event messages are set up yet."
 
 
 def test_rules_on_later_pages_are_found(staff_client, queue):

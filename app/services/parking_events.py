@@ -12,6 +12,7 @@ Approved staff then text the workflow number:
     FOOTBALL ON    turn on that event's message (any other one goes off)
     FOOTBALL OFF   turn it off
     EVENT OFF      turn every event message off
+    EVENTS         list the event messages with ON/off (also LIST)
     STATUS         say which message is on, then list every custom rule
                    on the queue with ON/off (rules not named "Event - ..."
                    are listed but can't be switched by text)
@@ -42,6 +43,7 @@ TEST_PARKING_QUEUE_ID = "560994041"  # ext 98765, OIT Design SMS Custom Rule Tes
 EVENT_RULE_NAME = re.compile(r"^\s*event\s*[-–—:]\s*(\S.*?)\s*$", re.IGNORECASE)
 
 ALL_OFF = {"EVENT OFF", "EVENTS OFF", "ALL OFF", "OFF"}
+LIST = {"EVENTS", "EVENT LIST", "LIST", "LIST EVENTS"}
 
 FAILED = "Sorry, that didn't work and nothing may have changed. Text STATUS to check, or contact OIT Telecom."
 
@@ -60,7 +62,8 @@ def _key(text: str) -> str:
 def parse_command(message: str) -> tuple[str, str | None]:
     """
     'football on' -> ('ON', 'FOOTBALL'); 'event off' -> ('ALL_OFF', None);
-    'status' -> ('STATUS', None); anything else -> ('HELP', None).
+    'status' -> ('STATUS', None); 'events' -> ('LIST', None);
+    anything else -> ('HELP', None).
     """
 
     text = _key(message or "")
@@ -68,6 +71,9 @@ def parse_command(message: str) -> tuple[str, str | None]:
 
     if text == "STATUS":
         return ("STATUS", None)
+
+    if text in LIST:
+        return ("LIST", None)
 
     if text in ALL_OFF:
         return ("ALL_OFF", None)
@@ -98,9 +104,20 @@ def _names(events: dict) -> str:
 
 def _help(events: dict) -> str:
     return (
-        "Text <EVENT> ON or <EVENT> OFF, EVENT OFF, or STATUS. "
+        "Text <EVENT> ON or <EVENT> OFF, EVENT OFF, EVENTS, or STATUS. "
         f"Events: {_names(events)}."
     )
+
+
+def _event_list(events: dict) -> str:
+    """'Events: Football off, Home Concert ON. Text <EVENT> ON to turn one on.'"""
+
+    if not events:
+        return "No event messages are set up yet."
+    states = ", ".join(
+        f"{name} {'ON' if rule.get('enabled') else 'off'}" for name, rule in events.values()
+    )
+    return f"Events: {states}. Text <EVENT> ON to turn one on."
 
 
 def _all_rules(rules: list[dict]) -> str:
@@ -142,6 +159,9 @@ def switch_event(platform, queue_id: str, message: str) -> str:
         else:
             summary = "No event message is on."
         return f"{summary} {_all_rules(rules)}"
+
+    if action == "LIST":
+        return _event_list(events)
 
     if action == "HELP":
         return _help(events)
