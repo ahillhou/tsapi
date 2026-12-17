@@ -198,8 +198,11 @@ def test_status_reports_and_changes_nothing(staff_client, queue):
     response = _text(staff_client, "status")
 
     assert response.json()["message"] == (
-        "Event message on: Home Concert. All custom rules: Football off, "
-        "Home Concert ON, Lunch break ON (not switched by text)."
+        "Event message on: Home Concert.\n"
+        "All custom rules:\n"
+        "Football off\n"
+        "Home Concert ON\n"
+        "Lunch break ON (not switched by text)"
     )
     assert queue.puts() == []
     assert queue.sms()[0]["text"] == response.json()["message"]
@@ -207,8 +210,11 @@ def test_status_reports_and_changes_nothing(staff_client, queue):
     queue.rules[1]["enabled"] = False
     queue.rules[2]["enabled"] = False
     assert _text(staff_client, "status").json()["message"] == (
-        "No event message is on. All custom rules: Football off, "
-        "Home Concert off, Lunch break off (not switched by text)."
+        "No event message is on.\n"
+        "All custom rules:\n"
+        "Football off\n"
+        "Home Concert off\n"
+        "Lunch break off (not switched by text)"
     )
     assert queue.puts() == []
 
@@ -217,7 +223,7 @@ def test_status_with_no_custom_rules(staff_client, queue):
     queue.rules = []
 
     assert _text(staff_client, "status").json()["message"] == (
-        "No event message is on. No custom rules on this queue yet."
+        "No event message is on.\nNo custom rules on this queue yet."
     )
 
 
@@ -384,8 +390,14 @@ def test_events_and_help_name_each_event_once(staff_client, day_night):
     assert _text(staff_client, "hi").json()["message"].endswith("Events: Football, Weather.")
 
 
-def test_status_lists_each_part(staff_client, day_night):
+def test_status_shows_each_event_once_one_per_line(staff_client, day_night):
     assert _text(staff_client, "status").json()["message"] == (
-        "Event message on: Weather. All custom rules: Football Day off, Football Night off, "
-        "Weather Day ON, Weather Night ON, Lunch break ON (not switched by text)."
+        "Event message on: Weather.\n"
+        "All custom rules:\n"
+        "Football off\n"
+        "Weather ON\n"
+        "Lunch break ON (not switched by text)"
     )
+
+    day_night.rules[1]["enabled"] = True  # Football Night only
+    assert "Football partly on (Day off, Night ON)\n" in _text(staff_client, "status").json()["message"]

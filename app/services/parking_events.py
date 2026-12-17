@@ -156,23 +156,33 @@ def _event_list(events: dict) -> str:
 
 def _all_rules(rules: list[dict]) -> str:
     """
-    Every custom rule on the queue with its state, in RingCentral's order:
-    'Football Day off, Football Night off, Lunch break ON (not switched by text)'.
+    Every custom rule on the queue, one per line, in RingCentral's order.
+    An event's Day/Night rules show once, as the event:
+
+        All custom rules:
+        Football ON
+        Home Concert off
+        Lunch break ON (not switched by text)
     """
 
     if not rules:
         return "No custom rules on this queue yet."
 
-    parts = []
+    rows: list[tuple[str, list[dict]] | str] = []  # an event (name, its rules) or a finished line
+    events: dict[str, tuple[str, list[dict]]] = {}
     for rule in rules:
-        event = event_parts(rule.get("name"))
-        state = "ON" if rule.get("enabled") else "off"
-        if event:
-            label = f"{event[0]} {event[1]}" if event[1] else event[0]
-            parts.append(f"{label} {state}")
+        name = event_name(rule.get("name"))
+        if not name:
+            state = "ON" if rule.get("enabled") else "off"
+            rows.append(f"{rule.get('name') or 'Unnamed rule'} {state} (not switched by text)")
+        elif _key(name) in events:
+            events[_key(name)][1].append(rule)
         else:
-            parts.append(f"{rule.get('name') or 'Unnamed rule'} {state} (not switched by text)")
-    return f"All custom rules: {', '.join(parts)}."
+            events[_key(name)] = (name, [rule])
+            rows.append(events[_key(name)])
+
+    lines = [row if isinstance(row, str) else f"{row[0]} {_state(row[1])}" for row in rows]
+    return "All custom rules:\n" + "\n".join(lines)
 
 
 def switch_event(platform, queue_id: str, message: str) -> str:
@@ -194,7 +204,7 @@ def switch_event(platform, queue_id: str, message: str) -> str:
             summary = f"Event message on: {', '.join(names)}."
         else:
             summary = "No event message is on."
-        return f"{summary} {_all_rules(rules)}"
+        return f"{summary}\n{_all_rules(rules)}"
 
     if action == "LIST":
         return _event_list(events)
