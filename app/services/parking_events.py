@@ -4,8 +4,11 @@ Parking & Transportation event messages, switched by text.
 OIT sets up one custom rule per event on the Parking Customer Service queue
 in the RingCentral admin portal, named "Event - <name>" (for example
 "Event - Football"). Each one has the event recording as its welcome
-greeting, the queue's business hours as its schedule, the same agents and
-wait settings as the queue, and starts turned off.
+greeting, a schedule, the same agents and wait settings as the queue, and
+starts turned off. An event can have several rules for different hours,
+named "Event - <name> - <part>" (for example "Event - Football - Day" and
+"Event - Football - Night"); they are switched on and off together, and
+RingCentral plays whichever one's schedule matches the call.
 
 Approved staff then text the workflow number:
 
@@ -40,7 +43,10 @@ PARKING_QUEUE_ID = "1420646040"  # ext 46031, Parking Services
 TEST_PARKING_QUEUE_ID = "560994041"  # ext 98765, OIT Design SMS Custom Rule Testing Queue
 
 # "Event - Football", "event: Football", "Event – Home Football" -> the name.
+# A rule can also be one part of an event: "Event - Football - Night"
+# (name "Football", part "Night"). All parts of an event switch together.
 EVENT_RULE_NAME = re.compile(r"^\s*event\s*[-–—:]\s*(\S.*?)\s*$", re.IGNORECASE)
+EVENT_PART = re.compile(r"^(\S.*?)\s+[-–—]\s+(\S.*?)$")
 
 ALL_OFF = {"EVENT OFF", "EVENTS OFF", "ALL OFF", "OFF"}
 LIST = {"EVENTS", "EVENT LIST", "LIST", "LIST EVENTS"}
@@ -48,11 +54,26 @@ LIST = {"EVENTS", "EVENT LIST", "LIST", "LIST EVENTS"}
 FAILED = "Sorry, that didn't work and nothing may have changed. Text STATUS to check, or contact OIT Telecom."
 
 
-def event_name(rule_name: str | None) -> str | None:
-    """'Event - Football' -> 'Football'; any other rule name -> None."""
+def event_parts(rule_name: str | None) -> tuple[str, str | None] | None:
+    """
+    'Event - Football' -> ('Football', None);
+    'Event - Football - Night' -> ('Football', 'Night');
+    any other rule name -> None.
+    """
 
     match = EVENT_RULE_NAME.match(rule_name or "")
-    return match.group(1) if match else None
+    if not match:
+        return None
+    rest = match.group(1)
+    part = EVENT_PART.match(rest)
+    return (part.group(1), part.group(2)) if part else (rest, None)
+
+
+def event_name(rule_name: str | None) -> str | None:
+    """'Event - Football' or 'Event - Football - Night' -> 'Football'; any other rule name -> None."""
+
+    parts = event_parts(rule_name)
+    return parts[0] if parts else None
 
 
 def _key(text: str) -> str:
@@ -102,6 +123,21 @@ def _names(events: dict) -> str:
     return ", ".join(name for name, _ in events.values()) or "none set up yet"
 
 
+def _state(rules: list[dict]) -> str:
+    """'ON' when every part is on, 'off' when none is, else 'partly on (Day ON, Night off)'."""
+
+    enabled = [bool(rule.get("enabled")) for rule in rules]
+    if all(enabled):
+        return "ON"
+    if not any(enabled):
+        return "off"
+    parts = ", ".join(
+        f"{(event_parts(rule.get('name')) or ('', None))[1] or 'main'} {'ON' if rule.get('enabled') else 'off'}"
+        for rule in rules
+    )
+    return f"partly on ({parts})"
+
+
 def _help(events: dict) -> str:
     return (
         "Text <EVENT> ON or <EVENT> OFF, EVENT OFF, EVENTS, or STATUS. "
@@ -114,16 +150,14 @@ def _event_list(events: dict) -> str:
 
     if not events:
         return "No event messages are set up yet."
-    states = ", ".join(
-        f"{name} {'ON' if rule.get('enabled') else 'off'}" for name, rule in events.values()
-    )
+    states = ", ".join(f"{name} {_state(rules)}" for name, rules in events.values())
     return f"Events: {states}. Text <EVENT> ON to turn one on."
 
 
 def _all_rules(rules: list[dict]) -> str:
     """
     Every custom rule on the queue with its state, in RingCentral's order:
-    'Football off, Home Concert ON, Lunch break ON (not switched by text)'.
+    'Football Day off, Football Night off, Lunch break ON (not switched by text)'.
     """
 
     if not rules:
@@ -131,10 +165,11 @@ def _all_rules(rules: list[dict]) -> str:
 
     parts = []
     for rule in rules:
-        name = event_name(rule.get("name"))
+        event = event_parts(rule.get("name"))
         state = "ON" if rule.get("enabled") else "off"
-        if name:
-            parts.append(f"{name} {state}")
+        if event:
+            label = f"{event[0]} {event[1]}" if event[1] else event[0]
+            parts.append(f"{label} {state}")
         else:
             parts.append(f"{rule.get('name') or 'Unnamed rule'} {state} (not switched by text)")
     return f"All custom rules: {', '.join(parts)}."
@@ -144,18 +179,19 @@ def switch_event(platform, queue_id: str, message: str) -> str:
     """Apply one texted command to the queue's event rules; return the reply."""
 
     rules = list_custom_rules(platform, queue_id)
-    events = {}  # key -> (display name, rule)
+    events: dict[str, tuple[str, list[dict]]] = {}  # key -> (display name, its rules)
     for rule in rules:
         name = event_name(rule.get("name"))
         if name:
-            events[_key(name)] = (name, rule)
+            events.setdefault(_key(name), (name, []))[1].append(rule)
 
     action, target = parse_command(message)
-    on = [(name, rule) for name, rule in events.values() if rule.get("enabled")]
+    on = [(name, rule) for name, event_rules in events.values() for rule in event_rules if rule.get("enabled")]
 
     if action == "STATUS":
         if on:
-            summary = f"Event message on: {', '.join(name for name, _ in on)}."
+            names = list(dict.fromkeys(name for name, _ in on))
+            summary = f"Event message on: {', '.join(names)}."
         else:
             summary = "No event message is on."
         return f"{summary} {_all_rules(rules)}"
@@ -174,26 +210,26 @@ def switch_event(platform, queue_id: str, message: str) -> str:
     if target not in events:
         return f"No event called {target}. {_help(events)}"
 
-    name, rule = events[target]
+    name, event_rules = events[target]
+    mine = {rule["id"] for rule in event_rules}
 
     if action == "OFF":
-        if rule.get("enabled"):
-            set_rule_enabled(platform, queue_id, rule["id"], False)
+        for rule in event_rules:
+            if rule.get("enabled"):
+                set_rule_enabled(platform, queue_id, rule["id"], False)
         return f"{name} message is off."
 
     # ON: switch the others off first, so a failure part-way through never
-    # leaves two messages playing.
+    # leaves two events' messages playing.
     for _, other in on:
-        if other["id"] != rule["id"]:
+        if other["id"] not in mine:
             set_rule_enabled(platform, queue_id, other["id"], False)
 
-    if not rule.get("enabled"):
-        set_rule_enabled(platform, queue_id, rule["id"], True)
+    for rule in event_rules:
+        if not rule.get("enabled"):
+            set_rule_enabled(platform, queue_id, rule["id"], True)
 
-    return (
-        f"{name} message is on. Callers hear it during business hours "
-        f"until you text {target} OFF."
-    )
+    return f"{name} message is on. Callers hear it until you text {target} OFF."
 
 
 def handle_event_sms(queue_id: str, message: str, sender: str) -> dict:

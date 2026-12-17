@@ -209,6 +209,11 @@ Handling & Agents > Custom rules), one rule per event:
 - Condition: Date and/or Time, weekly, the queue's business hours
   (Mon-Fri 7:30-4:30). An enabled custom rule beats the after-hours rule
   whenever its schedule matches, so don't schedule it all day.
+- For different handling at night, give the event two rules:
+  `Event - Football - Day` (business hours) and `Event - Football - Night`
+  (the rest of the week). `FOOTBALL ON`/`OFF` switches both; RingCentral
+  plays whichever matches the time of the call. Their schedules must not
+  overlap; a gap falls back to the queue's normal handling.
 - Call handling: Ring call queue agents, the event recording as the
   welcome greeting, and the same agents, wait and voicemail settings as the
   queue. **When the queue's routing changes, change every event rule too.**

@@ -126,6 +126,9 @@ def test_parse_command(message, expected):
         ("Event - Football", "Football"),
         ("event: Home Concert ", "Home Concert"),
         ("Event – Permit Sales", "Permit Sales"),
+        ("Event - Football - Night", "Football"),
+        ("Event – Home Concert – Day", "Home Concert"),
+        ("Event - Home-Concert", "Home-Concert"),
         ("Event message", None),
         ("Lunch break", None),
         (None, None),
@@ -142,7 +145,7 @@ def test_on_turns_others_off_first_then_target_on_and_replies(staff_client, queu
     response = _text(staff_client, "football on")
 
     assert response.status_code == 200
-    reply = "Football message is on. Callers hear it during business hours until you text FOOTBALL OFF."
+    reply = "Football message is on. Callers hear it until you text FOOTBALL OFF."
     assert response.json() == {"status": "success", "message": reply}
 
     assert queue.calls == [
@@ -321,3 +324,68 @@ def test_ringcentral_failure_is_502_and_staff_are_told(staff_client, queue):
     [sms] = queue.sms()
     assert sms["text"].startswith("Sorry, that didn't work")
     assert "rc-jwt" not in response.body.decode()
+
+
+# ---- day and night parts ---------------------------------------------------
+
+
+@pytest.fixture
+def day_night(queue):
+    """Football and Weather, each a Day and a Night rule; Weather is on."""
+
+    queue.rules = [
+        {"id": "21", "type": "Custom", "name": "Event - Football - Day", "enabled": False},
+        {"id": "22", "type": "Custom", "name": "Event - Football - Night", "enabled": False},
+        {"id": "23", "type": "Custom", "name": "Event - Weather - Day", "enabled": True},
+        {"id": "24", "type": "Custom", "name": "Event - Weather - Night", "enabled": True},
+        {"id": "13", "type": "Custom", "name": "Lunch break", "enabled": True},
+    ]
+    return queue
+
+
+def test_on_switches_every_part_and_the_other_event_off_first(staff_client, day_night):
+    response = _text(staff_client, "football on")
+
+    assert response.json()["message"] == "Football message is on. Callers hear it until you text FOOTBALL OFF."
+    path = _rules_path(PARKING_QUEUE_ID)
+    assert day_night.puts() == [
+        (f"{path}/23", {"enabled": False}),
+        (f"{path}/24", {"enabled": False}),
+        (f"{path}/21", {"enabled": True}),
+        (f"{path}/22", {"enabled": True}),
+    ]
+    assert day_night.enabled()["Lunch break"] is True
+
+
+def test_off_switches_every_part_off(staff_client, day_night):
+    _text(staff_client, "weather off")
+
+    path = _rules_path(PARKING_QUEUE_ID)
+    assert day_night.puts() == [(f"{path}/23", {"enabled": False}), (f"{path}/24", {"enabled": False})]
+
+
+def test_on_finishes_a_partly_on_event(staff_client, day_night):
+    day_night.rules[0]["enabled"] = True  # Football Day only
+
+    assert _text(staff_client, "events").json()["message"] == (
+        "Events: Football partly on (Day ON, Night off), Weather ON. Text <EVENT> ON to turn one on."
+    )
+
+    _text(staff_client, "football on")
+    path = _rules_path(PARKING_QUEUE_ID)
+    assert (f"{path}/21", {"enabled": True}) not in day_night.puts()
+    assert (f"{path}/22", {"enabled": True}) in day_night.puts()
+
+
+def test_events_and_help_name_each_event_once(staff_client, day_night):
+    assert _text(staff_client, "events").json()["message"] == (
+        "Events: Football off, Weather ON. Text <EVENT> ON to turn one on."
+    )
+    assert _text(staff_client, "hi").json()["message"].endswith("Events: Football, Weather.")
+
+
+def test_status_lists_each_part(staff_client, day_night):
+    assert _text(staff_client, "status").json()["message"] == (
+        "Event message on: Weather. All custom rules: Football Day off, Football Night off, "
+        "Weather Day ON, Weather Night ON, Lunch break ON (not switched by text)."
+    )
